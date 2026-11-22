@@ -12,6 +12,7 @@ class WorkingStation extends Model
     protected $fillable = [
         'name',
         'job',
+        'station_type',
         'max_employees',
     ];
 

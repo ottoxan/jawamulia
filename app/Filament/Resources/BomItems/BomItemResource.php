@@ -2,8 +2,6 @@
 
 namespace App\Filament\Resources\BomItems;
 
-use App\Filament\Resources\BomItems\Pages\CreateBomItem;
-use App\Filament\Resources\BomItems\Pages\EditBomItem;
 use App\Filament\Resources\BomItems\Pages\ListBomItems;
 use App\Filament\Resources\BomItems\Schemas\BomItemForm;
 use App\Filament\Resources\BomItems\Tables\BomItemsTable;
@@ -56,8 +54,6 @@ class BomItemResource extends Resource
     {
         return [
             'index' => ListBomItems::route('/'),
-            'create' => CreateBomItem::route('/create'),
-            'edit' => EditBomItem::route('/{record}/edit'),
         ];
     }
 }

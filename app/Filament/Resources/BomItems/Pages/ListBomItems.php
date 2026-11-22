@@ -8,6 +8,8 @@ use Filament\Actions\CreateAction;
 use Filament\Resources\Pages\ListRecords;
 use Filament\Schemas\Components\Tabs\Tab;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class ListBomItems extends ListRecords
 {
@@ -16,7 +18,21 @@ class ListBomItems extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            CreateAction::make(),
+            CreateAction::make()
+                ->using(function (array $data): Model {
+                    return DB::transaction(function () use ($data): Model {
+                        $product = Product::findOrFail($data['product_id']);
+
+                        foreach ($data['items'] ?? [] as $item) {
+                            $product->bomItems()->create([
+                                'material_id' => $item['material_id'],
+                                'quantity' => $item['quantity'],
+                            ]);
+                        }
+
+                        return $product;
+                    });
+                }),
         ];
     }
 

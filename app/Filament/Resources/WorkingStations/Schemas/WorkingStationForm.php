@@ -4,6 +4,7 @@ namespace App\Filament\Resources\WorkingStations\Schemas;
 
 use App\Models\WorkingStation;
 use Closure;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Schemas\Schema;
 
@@ -17,6 +18,15 @@ class WorkingStationForm
                     ->label('Nama Meja')
                     ->required()
                     ->maxLength(255),
+                Select::make('station_type')
+                    ->label('Tipe Meja')
+                    ->native(false)
+                    ->options([
+                        'giling' => 'Meja Giling',
+                        'kemas' => 'Meja Kemas',
+                    ])
+                    ->default('giling')
+                    ->required(),
                 TextInput::make('job')
                     ->label('Pekerjaan')
                     ->required()

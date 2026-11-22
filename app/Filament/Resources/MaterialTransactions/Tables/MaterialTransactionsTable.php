@@ -22,6 +22,7 @@ class MaterialTransactionsTable
     public static function configure(Table $table): Table
     {
         return $table
+            ->checkIfRecordIsSelectableUsing(fn (MaterialTransaction $record): bool => $record->status !== 'approved')
             ->columns([
                 TextColumn::make('id')->label('ID')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('material.name')
@@ -119,7 +120,7 @@ class MaterialTransactionsTable
                     ->label('Setujui')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->visible(fn (MaterialTransaction $record): bool => $record->status === 'pending')
+                    ->visible(fn (MaterialTransaction $record): bool => $record->status === 'pending' && (auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin']) ?? false))
                     ->disabled(function (MaterialTransaction $record): bool {
                         if ($record->transaction_type !== 'out') {
                             return false;
@@ -147,6 +148,8 @@ class MaterialTransactionsTable
                     ->modalDescription('Apakah Anda yakin ingin menyetujui transaksi ini? Stok material akan diperbarui secara otomatis.')
                     ->modalSubmitActionLabel('Ya, Setujui')
                     ->action(function (MaterialTransaction $record): void {
+                        abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin']), 403);
+
                         DB::transaction(function () use ($record): void {
                             $stock = MaterialStock::firstOrCreate(
                                 ['material_id' => $record->material_id],
@@ -183,7 +186,7 @@ class MaterialTransactionsTable
                     ->label('Tolak')
                     ->icon('heroicon-o-x-circle')
                     ->color('danger')
-                    ->visible(fn (MaterialTransaction $record): bool => $record->status === 'pending')
+                    ->visible(fn (MaterialTransaction $record): bool => $record->status === 'pending' && (auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin']) ?? false))
                     ->modalHeading('Tolak Transaksi Material')
                     ->modalDescription('Silakan masukkan alasan penolakan transaksi ini.')
                     ->modalSubmitActionLabel('Tolak Transaksi')
@@ -197,6 +200,8 @@ class MaterialTransactionsTable
                             ->rows(3),
                     ])
                     ->action(function (MaterialTransaction $record, array $data): void {
+                        abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin']), 403);
+
                         $record->update([
                             'status' => 'rejected',
                             'notes' => $data['notes'],
@@ -208,11 +213,20 @@ class MaterialTransactionsTable
                             ->send();
                     }),
                 EditAction::make()
-                    ->visible(fn (MaterialTransaction $record): bool => $record->status === 'pending'),
+                    ->label(fn (MaterialTransaction $record): string => $record->status === 'rejected' ? 'Revisi' : 'Ubah')
+                    ->visible(fn (MaterialTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && (auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin', 'prod_admin']) ?? false))
+                    ->mutateDataUsing(function (array $data, MaterialTransaction $record): array {
+                        if ($record->status === 'rejected') {
+                            $data['status'] = 'pending';
+                        }
+
+                        return $data;
+                    }),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
-                    DeleteBulkAction::make(),
+                    DeleteBulkAction::make()
+                        ->authorizeIndividualRecords('delete'),
                 ]),
             ]);
     }

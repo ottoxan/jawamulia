@@ -19,6 +19,20 @@ class WorkingStationsTable
                     ->label('Nama Meja')
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('station_type')
+                    ->label('Tipe Meja')
+                    ->badge()
+                    ->formatStateUsing(fn (string $state): string => match ($state) {
+                        'giling' => 'Meja Giling',
+                        'kemas' => 'Meja Kemas',
+                        default => $state,
+                    })
+                    ->color(fn (string $state): string => match ($state) {
+                        'giling' => 'primary',
+                        'kemas' => 'info',
+                        default => 'gray',
+                    })
+                    ->sortable(),
                 TextColumn::make('job')
                     ->label('Pekerjaan')
                     ->searchable()
@@ -30,9 +44,9 @@ class WorkingStationsTable
                 TextColumn::make('employees_count')
                     ->counts('employees')
                     ->label('Jumlah Karyawan')
-                    ->formatStateUsing(fn($state, WorkingStation $record): string => "{$state} / {$record->max_employees}")
+                    ->formatStateUsing(fn ($state, WorkingStation $record): string => "{$state} / {$record->max_employees}")
                     ->badge()
-                    ->color(fn($state, WorkingStation $record): string => $state >= $record->max_employees ? 'danger' : 'success'),
+                    ->color(fn ($state, WorkingStation $record): string => $state >= $record->max_employees ? 'danger' : 'success'),
             ])
             ->filters([
                 //
