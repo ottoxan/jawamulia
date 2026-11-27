@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ProductTransaction extends Model
 {
@@ -32,7 +33,7 @@ class ProductTransaction extends Model
     protected static function booted(): void
     {
         static::deleting(function (ProductTransaction $transaction): bool {
-            return $transaction->status !== 'approved';
+            return $transaction->status !== 'approved' && ! $transaction->isLinkedToLog();
         });
     }
 
@@ -44,5 +45,15 @@ class ProductTransaction extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function packingLog(): HasOne
+    {
+        return $this->hasOne(PackingLog::class, 'input_product_transaction_id');
+    }
+
+    public function isLinkedToLog(): bool
+    {
+        return $this->packingLog()->exists();
     }
 }

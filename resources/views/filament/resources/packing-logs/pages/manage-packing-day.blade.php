@@ -1,0 +1,274 @@
+<x-filament-panels::page>
+    @php
+        /** @var \App\Models\PackingDay $day */
+        $day = $this->record;
+        $stations = $this->getStationsData();
+        $totals = $this->getDailyTotals();
+        $outputUnit = $day->outputProduct?->unit ?? 'bks';
+        $filteredStations = $this->selectedStationId
+            ? $stations->where('id', $this->selectedStationId)
+            : $stations;
+    @endphp
+
+    <div class="space-y-6">
+        {{-- KPI Summary Strip --}}
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="rounded-2xl p-5 text-white shadow-sm" style="background: linear-gradient(145deg, #63171b 0%, #4a1014 100%);">
+                <div class="text-xs font-medium text-white/80">Total Batangan Diambil ({{ $totals['batches'] }}x Ambilan)</div>
+                <div class="mt-1 text-2xl font-semibold tabular-nums">{{ number_format($totals['used'], 0, ',', '.') }} btg</div>
+                <div class="mt-1 text-xs text-white/75">Target Standar: {{ number_format($totals['target_packs'], 0, ',', '.') }} {{ $outputUnit }}</div>
+            </div>
+
+            <div class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-stone-900">
+                <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Total Hasil Kemas</div>
+                <div class="mt-1 text-2xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {{ number_format($totals['packed'], 0, ',', '.') }} {{ $outputUnit }}
+                </div>
+                <div class="mt-1 text-xs text-stone-500 dark:text-stone-400">{{ $day->outputProduct?->name }}</div>
+            </div>
+
+            <div class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-stone-900">
+                <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Total Sortir / Reject</div>
+                <div class="mt-1 text-2xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                    {{ number_format($totals['rejected'], 0, ',', '.') }} btg
+                </div>
+                <div class="mt-1 text-xs text-stone-500 dark:text-stone-400">Rasio Sortir: {{ $totals['reject_ratio'] }}%</div>
+            </div>
+
+            <div class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-stone-900">
+                <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Realisasi Batang</div>
+                <div class="mt-1 text-2xl font-semibold tabular-nums text-stone-900 dark:text-white">
+                    {{ number_format($totals['real_sticks'], 0, ',', '.') }} btg
+                </div>
+                <div class="mt-1 text-xs font-medium {{ $totals['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
+                    Selisih Batang: {{ $totals['diff'] > 0 ? '+' : '' }}{{ number_format($totals['diff'], 0, ',', '.') }} btg
+                </div>
+            </div>
+        </div>
+
+        {{-- View Tabs + Station Filter --}}
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white p-1.5 shadow-xs dark:border-white/10 dark:bg-stone-900">
+                <button
+                    type="button"
+                    wire:click="$set('activeTab', 'detail')"
+                    class="rounded-full px-4 py-2 text-sm font-semibold transition {{ $activeTab === 'detail' ? 'bg-[#7f1d1d] text-white' : 'text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white' }}"
+                >
+                    1. Meja & Ambilan Karyawan
+                </button>
+                <button
+                    type="button"
+                    wire:click="$set('activeTab', 'rekap')"
+                    class="rounded-full px-4 py-2 text-sm font-semibold transition {{ $activeTab === 'rekap' ? 'bg-[#7f1d1d] text-white' : 'text-stone-600 hover:text-stone-900 dark:text-stone-400 dark:hover:text-white' }}"
+                >
+                    2. Rekap Jumlah Meja
+                </button>
+            </div>
+
+            @if ($activeTab === 'detail')
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button
+                        type="button"
+                        wire:click="$set('selectedStationId', null)"
+                        class="rounded-full border px-3.5 py-1.5 text-xs font-medium transition {{ $selectedStationId === null ? 'border-[#7f1d1d] bg-[#7f1d1d] text-white' : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300 dark:border-white/10 dark:bg-stone-900 dark:text-stone-300' }}"
+                    >
+                        Semua Meja
+                    </button>
+                    @foreach ($stations as $station)
+                        <button
+                            type="button"
+                            wire:click="$set('selectedStationId', {{ $station['id'] }})"
+                            class="rounded-full border px-3.5 py-1.5 text-xs font-medium transition {{ $selectedStationId === $station['id'] ? 'border-[#7f1d1d] bg-[#7f1d1d] text-white' : 'border-stone-200 bg-white text-stone-600 hover:border-stone-300 dark:border-white/10 dark:bg-stone-900 dark:text-stone-300' }}"
+                        >
+                            {{ $station['name'] }}
+                        </button>
+                    @endforeach
+                </div>
+            @endif
+        </div>
+
+        {{-- TAB 1: Meja & Ambilan Karyawan --}}
+        @if ($activeTab === 'detail')
+            <div class="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm dark:border-white/10 dark:bg-stone-900">
+                <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-left text-sm tabular-nums">
+                        <thead>
+                            <tr class="border-b border-stone-200 bg-stone-50 text-xs font-semibold text-stone-500 dark:border-white/10 dark:bg-white/5 dark:text-stone-400">
+                                <th class="px-4 py-3">Karyawan</th>
+                                <th class="px-3 py-3">Rincian Ambilan (BTG → Hasil / Sortir)</th>
+                                <th class="px-3 py-3 text-right">Batang Diambil</th>
+                                <th class="px-3 py-3 text-right">Hasil Kemas</th>
+                                <th class="px-3 py-3 text-right">Sortir (BTG)</th>
+                                <th class="px-3 py-3 text-right">Target ({{ $outputUnit }})</th>
+                                <th class="px-3 py-3 text-right">Selisih (BTG)</th>
+                                @if (! $day->isClosed())
+                                    <th class="px-4 py-3 text-right">Aksi</th>
+                                @endif
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-stone-200/70 dark:divide-white/10">
+                            @forelse ($filteredStations as $station)
+                                <tr class="bg-stone-100/80 font-semibold dark:bg-white/5">
+                                    <td colspan="2" class="px-4 py-2.5 text-stone-900 dark:text-white">
+                                        <span>{{ $station['name'] }}</span>
+                                        <span class="ml-2 inline-flex items-center rounded-full bg-red-900/10 px-2.5 py-0.5 text-xs font-medium text-red-900 dark:bg-red-500/20 dark:text-red-300">
+                                            {{ $station['batches_count'] }}x Ambilan
+                                        </span>
+                                    </td>
+                                    <td class="px-3 py-2.5 text-right">{{ number_format($station['used'], 0, ',', '.') }} btg</td>
+                                    <td class="px-3 py-2.5 text-right text-emerald-600 dark:text-emerald-400">{{ number_format($station['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
+                                    <td class="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{{ number_format($station['rejected'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($station['target_packs'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right {{ $station['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
+                                        {{ number_format($station['diff'], 0, ',', '.') }}
+                                    </td>
+                                    @if (! $day->isClosed())
+                                        <td class="px-4 py-2.5"></td>
+                                    @endif
+                                </tr>
+
+                                @forelse ($station['employees'] as $idx => $emp)
+                                    <tr class="{{ empty($emp['batches']) ? 'opacity-60' : '' }} hover:bg-red-900/5">
+                                        <td class="px-4 py-2.5 pl-7 font-medium text-stone-800 dark:text-stone-200">
+                                            {{ $idx + 1 }}. {{ $emp['name'] }}
+                                        </td>
+                                        <td class="px-3 py-2.5">
+                                            @if (empty($emp['batches']))
+                                                <span class="text-xs italic text-stone-400">Belum ada ambilan</span>
+                                            @else
+                                                <div class="flex flex-wrap gap-1.5">
+                                                    @foreach ($emp['batches'] as $bIdx => $batch)
+                                                        @php
+                                                            $txStatus = $batch->inputProductTransaction?->status ?? 'pending';
+                                                            [$statusText, $statusColor, $statusIcon] = match ($txStatus) {
+                                                                'approved' => ['Disetujui', 'success', 'heroicon-m-check'],
+                                                                'rejected' => ['Ditolak', 'danger', 'heroicon-m-x-mark'],
+                                                                default => ['Pending', 'warning', 'heroicon-m-clock'],
+                                                            };
+                                                        @endphp
+                                                        <span class="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-stone-50 px-2 py-0.5 text-xs dark:border-white/10 dark:bg-white/5">
+                                                            <strong class="text-red-900 dark:text-red-400">#{{ $bIdx + 1 }}:</strong>
+                                                            <span>{{ number_format($batch->product_used, 0, ',', '.') }} btg</span>
+                                                            <span class="text-stone-400">→</span>
+                                                            <span class="font-medium text-emerald-600 dark:text-emerald-400">{{ $batch->packed_qty }} {{ $outputUnit }}</span>/<span class="text-amber-600 dark:text-amber-400">{{ $batch->rejected_qty }}</span>
+                                                            <x-filament::badge size="sm" :color="$statusColor" :icon="$statusIcon">
+                                                                {{ $statusText }}
+                                                            </x-filament::badge>
+                                                        </span>
+                                                    @endforeach
+                                                </div>
+                                            @endif
+                                        </td>
+                                        <td class="px-3 py-2.5 text-right font-medium">{{ number_format($emp['used'], 0, ',', '.') }} btg</td>
+                                        <td class="px-3 py-2.5 text-right">{{ number_format($emp['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
+                                        <td class="px-3 py-2.5 text-right">{{ number_format($emp['rejected'], 0, ',', '.') }}</td>
+                                        <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($emp['target_packs'], 0, ',', '.') }}</td>
+                                        <td class="px-3 py-2.5 text-right font-medium {{ $emp['diff'] < 0 ? 'text-red-600 dark:text-red-400' : '' }}">
+                                            {{ number_format($emp['diff'], 0, ',', '.') }}
+                                        </td>
+                                        @if (! $day->isClosed())
+                                            <td class="px-4 py-2.5 text-right">
+                                                <div class="inline-flex items-center justify-end gap-2 sm:gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        wire:click="mountAction('takeProduct', { employee_id: {{ $emp['id'] }}, station_id: {{ $station['id'] }} })"
+                                                        class="inline-flex min-h-10 items-center whitespace-nowrap rounded-xl border border-[#7f1d1d]/30 bg-[#7f1d1d]/5 px-3.5 py-2 text-sm font-semibold text-[#7f1d1d] shadow-xs transition hover:border-[#7f1d1d] hover:bg-[#7f1d1d] hover:text-white sm:min-h-0 sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-xs dark:border-red-400/30 dark:bg-red-500/10 dark:text-red-300 dark:hover:bg-red-700 dark:hover:text-white"
+                                                    >
+                                                        + Ambil
+                                                    </button>
+                                                    @if (! empty($emp['batches']))
+                                                        @if ($emp['has_approved_batches'])
+                                                            <button
+                                                                type="button"
+                                                                wire:click="mountAction('inputDeposit', { employee_id: {{ $emp['id'] }}, station_id: {{ $station['id'] }} })"
+                                                                class="inline-flex min-h-10 items-center whitespace-nowrap rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 shadow-xs transition hover:border-emerald-600 hover:text-emerald-700 sm:min-h-0 sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-xs dark:border-white/15 dark:bg-white/5 dark:text-stone-200"
+                                                            >
+                                                                Setor
+                                                            </button>
+                                                        @else
+                                                            <button
+                                                                type="button"
+                                                                disabled
+                                                                title="Menunggu persetujuan transaksi ambilan"
+                                                                class="inline-flex min-h-10 cursor-not-allowed items-center whitespace-nowrap rounded-xl border border-stone-200 bg-stone-100 px-3.5 py-2 text-sm font-semibold text-stone-400 opacity-60 sm:min-h-0 sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-xs dark:border-white/10 dark:bg-white/5 dark:text-stone-500"
+                                                            >
+                                                                Setor
+                                                            </button>
+                                                        @endif
+                                                    @endif
+                                                </div>
+                                            </td>
+                                        @endif
+                                    </tr>
+                                @empty
+                                    <tr>
+                                        <td colspan="{{ $day->isClosed() ? 7 : 8 }}" class="px-7 py-3 text-xs italic text-stone-400">
+                                            Belum ada karyawan terdaftar di meja ini.
+                                        </td>
+                                    </tr>
+                                @endforelse
+                            @empty
+                                <tr>
+                                    <td colspan="{{ $day->isClosed() ? 7 : 8 }}" class="px-4 py-8 text-center text-sm text-stone-500">
+                                        Belum ada Meja Kemas (`station_type = kemas`). Silakan atur tipe meja di menu Meja Kerja.
+                                    </td>
+                                </tr>
+                            @endforelse
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
+
+        {{-- TAB 2: Rekap Jumlah Meja --}}
+        @if ($activeTab === 'rekap')
+            <div class="overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-sm dark:border-white/10 dark:bg-stone-900">
+                <div class="overflow-x-auto">
+                    <table class="w-full border-collapse text-left text-sm tabular-nums">
+                        <thead>
+                            <tr class="border-b border-stone-200 bg-stone-50 text-xs font-semibold text-stone-500 dark:border-white/10 dark:bg-white/5 dark:text-stone-400">
+                                <th class="px-4 py-3">Meja Kemas</th>
+                                <th class="px-3 py-3 text-right">Jml Ambilan</th>
+                                <th class="px-3 py-3 text-right">Batang Diambil</th>
+                                <th class="px-3 py-3 text-right">Hasil Kemas</th>
+                                <th class="px-3 py-3 text-right">Sortir (BTG)</th>
+                                <th class="px-3 py-3 text-right">Target ({{ $outputUnit }})</th>
+                                <th class="px-4 py-3 text-right">Selisih (BTG)</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-stone-200/70 dark:divide-white/10">
+                            @foreach ($stations as $station)
+                                <tr class="hover:bg-red-900/5">
+                                    <td class="px-4 py-2.5 font-semibold text-stone-900 dark:text-white">{{ $station['name'] }}</td>
+                                    <td class="px-3 py-2.5 text-right">{{ $station['batches_count'] }}x</td>
+                                    <td class="px-3 py-2.5 text-right font-medium">{{ number_format($station['used'], 0, ',', '.') }} btg</td>
+                                    <td class="px-3 py-2.5 text-right font-semibold text-emerald-600 dark:text-emerald-400">{{ number_format($station['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
+                                    <td class="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{{ number_format($station['rejected'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($station['target_packs'], 0, ',', '.') }}</td>
+                                    <td class="px-4 py-2.5 text-right font-semibold {{ $station['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
+                                        {{ number_format($station['diff'], 0, ',', '.') }}
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                        <tfoot>
+                            <tr class="border-t-2 border-stone-200 bg-red-900/10 font-bold dark:border-white/15 dark:bg-red-950/40">
+                                <td class="px-4 py-3">TOTAL HARIAN SEMUA MEJA</td>
+                                <td class="px-3 py-3 text-right">{{ $totals['batches'] }}x</td>
+                                <td class="px-3 py-3 text-right">{{ number_format($totals['used'], 0, ',', '.') }} btg</td>
+                                <td class="px-3 py-3 text-right text-emerald-600 dark:text-emerald-400">{{ number_format($totals['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
+                                <td class="px-3 py-3 text-right text-amber-600 dark:text-amber-400">{{ number_format($totals['rejected'], 0, ',', '.') }}</td>
+                                <td class="px-3 py-3 text-right">{{ number_format($totals['target_packs'], 0, ',', '.') }}</td>
+                                <td class="px-4 py-3 text-right {{ $totals['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
+                                    {{ number_format($totals['diff'], 0, ',', '.') }}
+                                </td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        @endif
+    </div>
+
+    <x-filament-actions::modals />
+</x-filament-panels::page>

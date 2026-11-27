@@ -4,6 +4,7 @@ namespace App\Filament\Resources\ProductionLogs\Pages;
 
 use App\Filament\Resources\ProductionLogs\ProductionLogResource;
 use App\Models\Employee;
+use App\Models\MaterialStock;
 use App\Models\MaterialTransaction;
 use App\Models\ProductionDay;
 use App\Models\ProductionLog;
@@ -14,13 +15,17 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\TextInput;
+use Filament\Infolists\Components\TextEntry;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Enums\Width;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\HtmlString;
 
 class ManageProductionDay extends Page
 {
@@ -81,11 +86,33 @@ class ManageProductionDay extends Page
                     $str = number_format($totals['str'], 0, ',', '.');
                     $unlinkedKg = (float) $day->logs()->whereNull('material_transaction_id')->sum('tobacco_used');
 
-                    $lines = [
-                        'Menutup hari ini akan mengunci seluruh input ambilan & setoran, serta membuat:',
-                        "1. Transaksi Produk Masuk (Pending): {$btg} {$day->outputProduct?->unit} {$day->outputProduct?->name}",
-                        "2. Menambah stok reject produk sebanyak {$str} {$day->outputProduct?->unit}.",
-                    ];
+                    $pendingCount = $day->logs()
+                        ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'pending'))
+                        ->count();
+
+                    $unreportedCount = $day->logs()
+                        ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'approved'))
+                        ->where('produced_qty', 0)
+                        ->where('rejected_qty', 0)
+                        ->count();
+
+                    $lines = [];
+
+                    if ($pendingCount > 0) {
+                        $lines[] = "⚠️ Masih ada {$pendingCount} ambilan tembakau yang berstatus Menunggu Konfirmasi.";
+                    }
+
+                    if ($unreportedCount > 0) {
+                        $lines[] = "⚠️ Masih ada {$unreportedCount} ambilan disetujui yang belum diinput setorannya (BTG & STR 0).";
+                    }
+
+                    if ($lines !== []) {
+                        $lines[] = '';
+                    }
+
+                    $lines[] = 'Menutup hari ini akan mengunci seluruh input ambilan & setoran, serta membuat:';
+                    $lines[] = "1. Transaksi Produk Masuk (Pending): {$btg} {$day->outputProduct?->unit} {$day->outputProduct?->name}";
+                    $lines[] = "2. Menambah stok reject produk sebanyak {$str} {$day->outputProduct?->unit}.";
 
                     if ($unlinkedKg > 0) {
                         $lines[] = "3. Transaksi Bahan Keluar (Pending) untuk ambilan yang belum tercatat: {$this->formatNumber($unlinkedKg)} kg {$day->tobaccoMaterial?->name}.";
@@ -97,12 +124,42 @@ class ManageProductionDay extends Page
                 })
                 ->modalSubmitActionLabel('Ya, Tutup & Setujui')
                 ->action(function () use ($day): void {
+                    $pendingCount = $day->logs()
+                        ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'pending'))
+                        ->count();
+
+                    if ($pendingCount > 0) {
+                        Notification::make()
+                            ->title('Masih ada ambilan menunggu konfirmasi')
+                            ->body("Terdapat {$pendingCount} ambilan tembakau yang belum disetujui atau ditolak. Harap selesaikan semua transaksi ambilan terlebih dahulu.")
+                            ->danger()
+                            ->send();
+
+                        return;
+                    }
+
+                    $unreportedCount = $day->logs()
+                        ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'approved'))
+                        ->where('produced_qty', 0)
+                        ->where('rejected_qty', 0)
+                        ->count();
+
+                    if ($unreportedCount > 0) {
+                        Notification::make()
+                            ->title('Masih ada setoran yang belum diinput')
+                            ->body("Terdapat {$unreportedCount} ambilan yang sudah disetujui tetapi hasil BTG & STR-nya masih 0. Harap input setoran terlebih dahulu.")
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+
                     $totals = $this->getDailyTotals();
 
                     if ($totals['kg'] <= 0 && $totals['btg'] <= 0) {
                         Notification::make()
                             ->title('Belum ada data produksi')
-                            ->body('Silakan input minimal satu ambilan tembakau sebelum menutup hari.')
+                            ->body('Silakan input minimal satu ambilan tembakau yang disetujui sebelum menutup hari.')
                             ->warning()
                             ->send();
 
@@ -174,7 +231,7 @@ class ManageProductionDay extends Page
     {
         return Action::make('takeTobacco')
             ->label('Ambil Tembakau')
-            ->modalWidth(Width::Medium)
+            ->modalWidth(Width::Large)
             ->modalHeading(function (array $arguments): string {
                 $employee = Employee::find($arguments['employee_id'] ?? null);
 
@@ -187,17 +244,132 @@ class ManageProductionDay extends Page
                 return "Bahan: {$day->tobaccoMaterial?->name} • Setelah disimpan, jumlah KG terkunci & otomatis membuat Transaksi Bahan Keluar (Pending).";
             })
             ->modalSubmitActionLabel('Simpan & Buat Transaksi')
-            ->schema([
-                TextInput::make('tobacco_used')
-                    ->label('Jumlah Tembakau Diambil (KG)')
-                    ->numeric()
-                    ->step('any')
-                    ->minValue(0.1)
-                    ->default(1)
-                    ->required()
-                    ->suffix('kg')
-                    ->helperText('Jumlah ini tidak dapat diubah setelah disimpan.'),
-            ])
+            ->schema(function (array $arguments): array {
+                /** @var ProductionDay $day */
+                $day = $this->record;
+                $unit = $day->tobaccoMaterial?->unit ?? 'kg';
+                $employeeId = (int) ($arguments['employee_id'] ?? 0);
+
+                $goodStock = (float) (MaterialStock::query()
+                    ->where('material_id', $day->tobacco_material_id)
+                    ->value('quantity') ?? 0);
+
+                $pendingOut = (float) MaterialTransaction::query()
+                    ->where('material_id', $day->tobacco_material_id)
+                    ->where('transaction_type', 'out')
+                    ->where('status', 'pending')
+                    ->sum('quantity');
+
+                $availableAfterPending = round(max(0.0, $goodStock - $pendingOut), 2);
+
+                $stockEntry = TextEntry::make('available_stock')
+                    ->label('Stok Tersedia ('.($day->tobaccoMaterial?->name ?? 'Tembakau').')')
+                    ->state($this->formatNumber($goodStock)." {$unit}")
+                    ->badge()
+                    ->color($goodStock > 0 ? 'success' : 'danger');
+
+                if ($pendingOut > 0) {
+                    $stockEntry->helperText(
+                        'Pending keluar: '.$this->formatNumber($pendingOut)." {$unit} • "
+                        .'Estimasi sisa: '.$this->formatNumber($availableAfterPending)." {$unit}"
+                    );
+                }
+
+                $employeeLogs = $day->logs()
+                    ->with('materialTransaction')
+                    ->where('employee_id', $employeeId)
+                    ->orderBy('batch_number')
+                    ->orderBy('id')
+                    ->get();
+
+                $rowsHtml = '';
+
+                if ($employeeLogs->isEmpty()) {
+                    $rowsHtml = '<tr><td colspan="3" class="px-3 py-3 text-center text-xs italic text-stone-400">Belum ada ambilan hari ini.</td></tr>';
+                } else {
+                    foreach ($employeeLogs as $log) {
+                        $txStatus = $log->materialTransaction?->status ?? 'pending';
+                        [$statusLabel, $statusColor, $statusIcon] = match ($txStatus) {
+                            'approved' => ['Disetujui', 'success', 'heroicon-m-check'],
+                            'rejected' => ['Ditolak', 'danger', 'heroicon-m-x-mark'],
+                            default => ['Menunggu Konfirmasi', 'warning', 'heroicon-m-clock'],
+                        };
+
+                        $statusBadge = Blade::render(
+                            '<x-filament::badge :color="$color" :icon="$icon">{{ $label }}</x-filament::badge>',
+                            [
+                                'color' => $statusColor,
+                                'icon' => $statusIcon,
+                                'label' => $statusLabel,
+                            ]
+                        );
+
+                        $reviseButton = ($txStatus === 'rejected' && ! $day->isClosed())
+                            ? Blade::render(
+                                '<x-filament::button size="xs" color="warning" icon="heroicon-m-pencil-square" type="button" wire:click="replaceMountedAction(\'reviseBatch\', { log_id: {{ $logId }} })">Revisi</x-filament::button>',
+                                ['logId' => $log->id]
+                            )
+                            : '';
+
+                        $qtyFormatted = e($this->formatNumber((float) $log->tobacco_used)." {$unit}");
+                        $batchLabel = e('#'.$log->batch_number);
+
+                        $rowsHtml .= '<tr class="border-t border-stone-200/70 dark:border-white/10">'
+                            ."<td class=\"px-3 py-2 font-medium text-stone-800 dark:text-stone-200\">{$batchLabel}</td>"
+                            ."<td class=\"px-3 py-2 text-right tabular-nums text-stone-700 dark:text-stone-300\">{$qtyFormatted}</td>"
+                            ."<td class=\"px-3 py-2\"><div class=\"flex items-center justify-end gap-2\">{$statusBadge}{$reviseButton}</div></td>"
+                            .'</tr>';
+
+                        if ($txStatus === 'rejected') {
+                            $rejectionNote = trim((string) ($log->materialTransaction?->notes ?? ''));
+                            $noteHtml = filled($rejectionNote)
+                                ? '<p class="text-[11px] leading-snug text-red-600 dark:text-red-400"><strong>Catatan:</strong> '.nl2br(e($rejectionNote)).'</p>'
+                                : '<p class="text-[11px] italic text-stone-400">Tidak ada catatan penolakan.</p>';
+
+                            $rowsHtml .= '<tr class="bg-red-50/40 dark:bg-red-500/5">'
+                                ."<td colspan=\"3\" class=\"px-3 pb-2.5 pt-1\">{$noteHtml}</td>"
+                                .'</tr>';
+                        }
+                    }
+                }
+
+                $historyTableHtml = new HtmlString(
+                    '<div class="overflow-hidden rounded-xl border border-stone-200/80 dark:border-white/10">'
+                    .'<table class="w-full border-collapse text-left text-xs">'
+                    .'<thead class="bg-stone-50 text-stone-500 dark:bg-white/5 dark:text-stone-400">'
+                    .'<tr>'
+                    .'<th class="px-3 py-2 font-semibold">Ambilan</th>'
+                    .'<th class="px-3 py-2 text-right font-semibold">Jumlah</th>'
+                    .'<th class="px-3 py-2 text-right font-semibold">Status</th>'
+                    .'</tr>'
+                    .'</thead>'
+                    ."<tbody class=\"bg-white dark:bg-stone-900\">{$rowsHtml}</tbody>"
+                    .'</table>'
+                    .'</div>'
+                );
+
+                return [
+                    $stockEntry,
+                    TextInput::make('tobacco_used')
+                        ->label('Jumlah Tembakau Diambil (KG)')
+                        ->numeric()
+                        ->step('any')
+                        ->minValue(0.1)
+                        ->maxValue($availableAfterPending)
+                        ->default($availableAfterPending >= 0.1 ? min(1, $availableAfterPending) : null)
+                        ->required()
+                        ->suffix($unit)
+                        ->validationMessages([
+                            'max' => 'Jumlah melebihi stok tersedia ('.$this->formatNumber($availableAfterPending)." {$unit}).",
+                        ])
+                        ->helperText($availableAfterPending > 0
+                            ? 'Maksimal dapat diambil: '.$this->formatNumber($availableAfterPending)." {$unit}. Jumlah ini tidak dapat diubah setelah disimpan."
+                            : 'Stok tidak tersedia untuk diambil saat ini.'),
+                    TextEntry::make('existing_batches')
+                        ->label('Daftar Ambilan Hari Ini')
+                        ->state($historyTableHtml),
+                ];
+            })
             ->action(function (array $data, array $arguments): void {
                 /** @var ProductionDay $day */
                 $day = $this->record;
@@ -213,15 +385,36 @@ class ManageProductionDay extends Page
 
                 $employee = Employee::findOrFail((int) ($arguments['employee_id'] ?? 0));
                 $station = WorkingStation::findOrFail((int) ($arguments['station_id'] ?? 0));
-                $kg = (float) ($data['tobacco_used'] ?? 0);
+                $kg = round((float) ($data['tobacco_used'] ?? 0), 2);
 
                 if ($kg <= 0) {
                     return;
                 }
 
                 $batchNumber = 1;
+                $insufficientStock = false;
+                $availableAfterPending = 0.0;
 
-                DB::transaction(function () use ($day, $employee, $station, $kg, &$batchNumber): void {
+                DB::transaction(function () use ($day, $employee, $station, $kg, &$batchNumber, &$insufficientStock, &$availableAfterPending): void {
+                    $goodStock = (float) (MaterialStock::query()
+                        ->where('material_id', $day->tobacco_material_id)
+                        ->lockForUpdate()
+                        ->value('quantity') ?? 0);
+
+                    $pendingOut = (float) MaterialTransaction::query()
+                        ->where('material_id', $day->tobacco_material_id)
+                        ->where('transaction_type', 'out')
+                        ->where('status', 'pending')
+                        ->sum('quantity');
+
+                    $availableAfterPending = round(max(0.0, $goodStock - $pendingOut), 2);
+
+                    if ($kg > $availableAfterPending) {
+                        $insufficientStock = true;
+
+                        return;
+                    }
+
                     $batchNumber = ((int) $day->logs()
                         ->where('employee_id', $employee->id)
                         ->max('batch_number')) + 1;
@@ -250,9 +443,209 @@ class ManageProductionDay extends Page
                     ]);
                 });
 
+                if ($insufficientStock) {
+                    $unit = $day->tobaccoMaterial?->unit ?? 'kg';
+
+                    Notification::make()
+                        ->title('Stok tidak mencukupi')
+                        ->body('Sisa stok yang bisa diambil hanya '.$this->formatNumber($availableAfterPending)." {$unit}.")
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
+
                 Notification::make()
                     ->title("Ambilan #{$batchNumber} berhasil dicatat")
                     ->body("Tembakau {$this->formatNumber($kg)} kg terkunci & transaksi bahan keluar (pending) telah dibuat.")
+                    ->success()
+                    ->send();
+            });
+    }
+
+    public function reviseBatchAction(): Action
+    {
+        return Action::make('reviseBatch')
+            ->label('Revisi Ambilan')
+            ->modalWidth(Width::Medium)
+            ->modalHeading(function (array $arguments): string {
+                $log = ProductionLog::with('employee')->find($arguments['log_id'] ?? null);
+
+                if (! $log) {
+                    return 'Revisi Ambilan Tembakau';
+                }
+
+                return "Revisi Ambilan #{$log->batch_number} — ".($log->employee?->name ?? 'Karyawan');
+            })
+            ->modalDescription(function (): string {
+                /** @var ProductionDay $day */
+                $day = $this->record;
+
+                return "Bahan: {$day->tobaccoMaterial?->name} • Setelah disimpan, status transaksi kembali menjadi Menunggu Konfirmasi (Pending).";
+            })
+            ->modalSubmitActionLabel('Simpan Revisi & Ajukan Ulang')
+            ->fillForm(function (array $arguments): array {
+                $log = ProductionLog::find($arguments['log_id'] ?? null);
+
+                return [
+                    'tobacco_used' => $log ? (float) $log->tobacco_used : null,
+                ];
+            })
+            ->schema(function (array $arguments): array {
+                /** @var ProductionDay $day */
+                $day = $this->record;
+                $unit = $day->tobaccoMaterial?->unit ?? 'kg';
+                $log = ProductionLog::with('materialTransaction')->find($arguments['log_id'] ?? null);
+
+                $goodStock = (float) (MaterialStock::query()
+                    ->where('material_id', $day->tobacco_material_id)
+                    ->value('quantity') ?? 0);
+
+                $pendingOut = (float) MaterialTransaction::query()
+                    ->where('material_id', $day->tobacco_material_id)
+                    ->where('transaction_type', 'out')
+                    ->where('status', 'pending')
+                    ->sum('quantity');
+
+                $availableAfterPending = round(max(0.0, $goodStock - $pendingOut), 2);
+
+                $stockEntry = TextEntry::make('available_stock')
+                    ->label('Stok Tersedia ('.($day->tobaccoMaterial?->name ?? 'Tembakau').')')
+                    ->state($this->formatNumber($goodStock)." {$unit}")
+                    ->badge()
+                    ->color($goodStock > 0 ? 'success' : 'danger');
+
+                if ($pendingOut > 0) {
+                    $stockEntry->helperText(
+                        'Pending keluar: '.$this->formatNumber($pendingOut)." {$unit} • "
+                        .'Estimasi sisa: '.$this->formatNumber($availableAfterPending)." {$unit}"
+                    );
+                }
+
+                $components = [];
+                $rejectionNote = trim((string) ($log?->materialTransaction?->notes ?? ''));
+
+                if (filled($rejectionNote)) {
+                    $components[] = TextEntry::make('rejection_note')
+                        ->label('Catatan / Alasan Penolakan')
+                        ->state($rejectionNote)
+                        ->color('danger');
+                }
+
+                $components[] = $stockEntry;
+                $components[] = TextInput::make('tobacco_used')
+                    ->label('Jumlah Tembakau (Revisi)')
+                    ->numeric()
+                    ->step('any')
+                    ->minValue(0.1)
+                    ->maxValue($availableAfterPending)
+                    ->required()
+                    ->suffix($unit)
+                    ->validationMessages([
+                        'max' => 'Jumlah melebihi stok tersedia ('.$this->formatNumber($availableAfterPending)." {$unit}).",
+                    ])
+                    ->helperText($availableAfterPending > 0
+                        ? 'Maksimal dapat diambil: '.$this->formatNumber($availableAfterPending)." {$unit}."
+                        : 'Stok tidak tersedia untuk diambil saat ini.');
+
+                return $components;
+            })
+            ->action(function (array $data, array $arguments): void {
+                /** @var ProductionDay $day */
+                $day = $this->record;
+
+                if ($day->isClosed()) {
+                    Notification::make()
+                        ->title('Hari produksi sudah ditutup')
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
+
+                $logId = (int) ($arguments['log_id'] ?? 0);
+                $kg = round((float) ($data['tobacco_used'] ?? 0), 2);
+
+                if ($logId <= 0 || $kg <= 0) {
+                    return;
+                }
+
+                $insufficientStock = false;
+                $notRejected = false;
+                $availableAfterPending = 0.0;
+                $batchNumber = 1;
+
+                DB::transaction(function () use ($day, $logId, $kg, &$insufficientStock, &$notRejected, &$availableAfterPending, &$batchNumber): void {
+                    $log = $day->logs()
+                        ->with(['employee', 'station', 'materialTransaction'])
+                        ->whereKey($logId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $log || ! $log->materialTransaction || $log->materialTransaction->status !== 'rejected') {
+                        $notRejected = true;
+
+                        return;
+                    }
+
+                    $goodStock = (float) (MaterialStock::query()
+                        ->where('material_id', $day->tobacco_material_id)
+                        ->lockForUpdate()
+                        ->value('quantity') ?? 0);
+
+                    $pendingOut = (float) MaterialTransaction::query()
+                        ->where('material_id', $day->tobacco_material_id)
+                        ->where('transaction_type', 'out')
+                        ->where('status', 'pending')
+                        ->sum('quantity');
+
+                    $availableAfterPending = round(max(0.0, $goodStock - $pendingOut), 2);
+
+                    if ($kg > $availableAfterPending) {
+                        $insufficientStock = true;
+
+                        return;
+                    }
+
+                    $batchNumber = (int) $log->batch_number;
+                    $dateLabel = $day->production_date->format('d M Y');
+
+                    $log->update([
+                        'tobacco_used' => $kg,
+                    ]);
+
+                    $log->materialTransaction->update([
+                        'quantity' => $kg,
+                        'status' => 'pending',
+                        'notes' => "Revisi ambilan tembakau #{$batchNumber} — {$log->employee?->name} ({$log->station?->name}), Log Giling {$dateLabel} ({$day->outputProduct?->name}).",
+                    ]);
+                });
+
+                if ($notRejected) {
+                    Notification::make()
+                        ->title('Ambilan tidak dapat direvisi')
+                        ->body('Hanya ambilan berstatus Ditolak yang dapat direvisi.')
+                        ->warning()
+                        ->send();
+
+                    return;
+                }
+
+                if ($insufficientStock) {
+                    $unit = $day->tobaccoMaterial?->unit ?? 'kg';
+
+                    Notification::make()
+                        ->title('Stok tidak mencukupi')
+                        ->body('Sisa stok yang bisa diambil hanya '.$this->formatNumber($availableAfterPending)." {$unit}.")
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
+
+                Notification::make()
+                    ->title("Revisi ambilan #{$batchNumber} berhasil diajukan")
+                    ->body("Tembakau {$this->formatNumber($kg)} kg telah diperbarui & status kembali Menunggu Konfirmasi.")
                     ->success()
                     ->send();
             });
@@ -281,13 +674,16 @@ class ManageProductionDay extends Page
                 $employeeId = (int) ($arguments['employee_id'] ?? 0);
 
                 $existing = $day->logs()
+                    ->with('materialTransaction')
                     ->where('employee_id', $employeeId)
+                    ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'approved'))
                     ->orderBy('batch_number')
                     ->orderBy('id')
                     ->get()
                     ->map(fn (ProductionLog $log): array => [
                         'id' => $log->id,
                         'batch_number' => $log->batch_number,
+                        'transaction_status' => $log->materialTransaction?->status ?? 'pending',
                         'tobacco_used' => (float) $log->tobacco_used,
                         'produced_qty' => (int) $log->produced_qty,
                         'rejected_qty' => (int) $log->rejected_qty,
@@ -305,10 +701,19 @@ class ManageProductionDay extends Page
                     ->deletable(false)
                     ->reorderable(false)
                     ->columns(3)
-                    ->itemLabel(fn (array $state): string => 'Ambilan #'.((int) ($state['batch_number'] ?? 1)).' — '.((float) ($state['tobacco_used'] ?? 0)).' kg (Terkunci)')
+                    ->itemLabel(function (array $state): string {
+                        $statusText = match ($state['transaction_status'] ?? 'pending') {
+                            'approved' => 'Disetujui',
+                            'rejected' => 'Ditolak',
+                            default => 'Pending',
+                        };
+
+                        return 'Ambilan #'.((int) ($state['batch_number'] ?? 1)).' — '.((float) ($state['tobacco_used'] ?? 0))." kg ({$statusText})";
+                    })
                     ->schema([
                         Hidden::make('id'),
                         Hidden::make('batch_number'),
+                        Hidden::make('transaction_status'),
                         TextInput::make('tobacco_used')
                             ->label('Tembakau (KG)')
                             ->disabled()
@@ -319,14 +724,23 @@ class ManageProductionDay extends Page
                             ->integer()
                             ->minValue(0)
                             ->default(0)
-                            ->required()
-                            ->suffix('btg'),
+                            ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
+                            ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->suffix('btg')
+                            ->helperText(fn (Get $get): ?string => match ($get('transaction_status')) {
+                                'approved' => null,
+                                'rejected' => 'Ambilan ditolak — tidak bisa input setoran.',
+                                default => 'Menunggu persetujuan transaksi ambilan.',
+                            }),
                         TextInput::make('rejected_qty')
                             ->label('Sortir / Reject (STR)')
                             ->integer()
                             ->minValue(0)
                             ->default(0)
-                            ->required()
+                            ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
+                            ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
                             ->suffix('btg'),
                     ]),
             ])
@@ -345,24 +759,36 @@ class ManageProductionDay extends Page
 
                 $employeeId = (int) ($arguments['employee_id'] ?? 0);
                 $batches = $data['batches'] ?? [];
+                $updatedCount = 0;
 
-                DB::transaction(function () use ($day, $employeeId, $batches): void {
+                DB::transaction(function () use ($day, $employeeId, $batches, &$updatedCount): void {
                     foreach ($batches as $batch) {
                         $logId = (int) ($batch['id'] ?? 0);
 
-                        if ($logId <= 0) {
+                        if ($logId <= 0 || ($batch['transaction_status'] ?? null) !== 'approved') {
                             continue;
                         }
 
-                        $day->logs()
+                        $updatedCount += $day->logs()
                             ->whereKey($logId)
                             ->where('employee_id', $employeeId)
+                            ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'approved'))
                             ->update([
                                 'produced_qty' => (int) ($batch['produced_qty'] ?? 0),
                                 'rejected_qty' => (int) ($batch['rejected_qty'] ?? 0),
                             ]);
                     }
                 });
+
+                if ($updatedCount === 0) {
+                    Notification::make()
+                        ->title('Belum ada ambilan yang disetujui')
+                        ->body('Setoran hanya dapat diinput untuk ambilan yang transaksinya sudah disetujui.')
+                        ->warning()
+                        ->send();
+
+                    return;
+                }
 
                 Notification::make()
                     ->title('Setoran hasil berhasil disimpan')
@@ -394,6 +820,7 @@ class ManageProductionDay extends Page
 
         $logsByEmployee = $day->logs()
             ->with('materialTransaction')
+            ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'approved'))
             ->orderBy('batch_number')
             ->orderBy('id')
             ->get()
@@ -425,6 +852,7 @@ class ManageProductionDay extends Page
                     'id' => $employee->id,
                     'name' => $employee->name,
                     'batches' => $empLogs->values()->all(),
+                    'has_approved_batches' => $empLogs->contains(fn (ProductionLog $log): bool => $log->materialTransaction?->status === 'approved'),
                     'kg' => $empKg,
                     'btg' => $empBtg,
                     'str' => $empStr,

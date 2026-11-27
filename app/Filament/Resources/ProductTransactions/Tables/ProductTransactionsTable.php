@@ -22,7 +22,7 @@ class ProductTransactionsTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->checkIfRecordIsSelectableUsing(fn (ProductTransaction $record): bool => $record->status !== 'approved')
+            ->checkIfRecordIsSelectableUsing(fn (ProductTransaction $record): bool => $record->status !== 'approved' && ! $record->isLinkedToLog())
             ->columns([
                 TextColumn::make('id')->label('ID')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('product.code')
@@ -158,31 +158,50 @@ class ProductTransactionsTable
                         abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']), 403);
 
                         DB::transaction(function () use ($record): void {
+                            $lockedRecord = ProductTransaction::query()
+                                ->whereKey($record->id)
+                                ->lockForUpdate()
+                                ->first();
+
+                            if (! $lockedRecord || $lockedRecord->status !== 'pending') {
+                                Notification::make()
+                                    ->title('Transaksi sudah diproses sebelumnya')
+                                    ->warning()
+                                    ->send();
+
+                                return;
+                            }
+
                             $stock = ProductStock::firstOrCreate(
                                 [
-                                    'product_id' => $record->product_id,
+                                    'product_id' => $lockedRecord->product_id,
                                     'stock_type' => 'good',
                                 ],
                                 ['quantity' => 0]
                             );
 
-                            if ($record->transaction_type === 'out') {
-                                if ($stock->quantity < $record->quantity) {
+                            $stock = ProductStock::query()
+                                ->whereKey($stock->id)
+                                ->lockForUpdate()
+                                ->firstOrFail();
+
+                            if ($lockedRecord->transaction_type === 'out') {
+                                if ($stock->quantity < $lockedRecord->quantity) {
                                     Notification::make()
                                         ->title('Stok tidak mencukupi')
-                                        ->body("Stok saat ini ({$stock->quantity} {$record->product?->unit}) kurang dari jumlah keluar ({$record->quantity} {$record->product?->unit}).")
+                                        ->body("Stok saat ini ({$stock->quantity} {$lockedRecord->product?->unit}) kurang dari jumlah keluar ({$lockedRecord->quantity} {$lockedRecord->product?->unit}).")
                                         ->danger()
                                         ->send();
 
                                     return;
                                 }
 
-                                $stock->decrement('quantity', $record->quantity);
+                                $stock->decrement('quantity', $lockedRecord->quantity);
                             } else {
-                                $stock->increment('quantity', $record->quantity);
+                                $stock->increment('quantity', $lockedRecord->quantity);
                             }
 
-                            $record->update([
+                            $lockedRecord->update([
                                 'status' => 'approved',
                             ]);
 
@@ -224,7 +243,7 @@ class ProductTransactionsTable
                     }),
                 EditAction::make()
                     ->label(fn (ProductTransaction $record): string => $record->status === 'rejected' ? 'Revisi' : 'Ubah')
-                    ->visible(fn (ProductTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && (auth()->user()?->hasAnyRole(['super_admin', 'prod_admin']) ?? false))
+                    ->visible(fn (ProductTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && ! $record->isLinkedToLog() && (auth()->user()?->hasAnyRole(['super_admin', 'prod_admin']) ?? false))
                     ->mutateDataUsing(function (array $data, ProductTransaction $record): array {
                         if ($record->status === 'rejected') {
                             $data['status'] = 'pending';

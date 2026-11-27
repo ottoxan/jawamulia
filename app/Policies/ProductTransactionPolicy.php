@@ -29,12 +29,15 @@ class ProductTransactionPolicy
 
     public function update(AuthUser $authUser, ProductTransaction $productTransaction): bool
     {
-        return $authUser->can('Update:ProductTransaction');
+        return $productTransaction->status !== 'approved'
+            && ! $productTransaction->isLinkedToLog()
+            && $authUser->can('Update:ProductTransaction');
     }
 
     public function delete(AuthUser $authUser, ProductTransaction $productTransaction): bool
     {
         return $productTransaction->status !== 'approved'
+            && ! $productTransaction->isLinkedToLog()
             && $authUser->can('Delete:ProductTransaction');
     }
 

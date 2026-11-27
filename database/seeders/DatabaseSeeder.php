@@ -7,6 +7,8 @@ use App\Models\Employee;
 use App\Models\Material;
 use App\Models\MaterialStock;
 use App\Models\MaterialTransaction;
+use App\Models\PackingDay;
+use App\Models\PackingLog;
 use App\Models\Product;
 use App\Models\ProductionDay;
 use App\Models\ProductionLog;
@@ -473,5 +475,35 @@ class DatabaseSeeder extends Seeder
                 ]
             );
         }
+
+        // 10. Packing Days (packing_days) & Packing Logs (packing_logs)
+        $packingToday = PackingDay::updateOrCreate(
+            ['packing_date' => now()->toDateString()],
+            [
+                'input_product_id' => $products['PRD-SF-001']->id,
+                'output_product_id' => $products['PRD-FN-001']->id,
+                'sticks_per_pack' => 12,
+                'status' => 'open',
+                'notes' => 'Pengemasan harian Jawa Mulia Kretek 12',
+            ]
+        );
+        $packingToday->workingStations()->syncWithoutDetaching([$stations['Meja Kemas 1']->id]);
+
+        PackingLog::updateOrCreate(
+            [
+                'packing_day_id' => $packingToday->id,
+                'employee_id' => $employees['Rina Wati']->id,
+                'batch_number' => 1,
+            ],
+            [
+                'station_id' => $stations['Meja Kemas 1']->id,
+                'input_product_id' => $packingToday->input_product_id,
+                'output_product_id' => $packingToday->output_product_id,
+                'product_used' => 2400,
+                'packed_qty' => 198,
+                'rejected_qty' => 24,
+                'packing_date' => $packingToday->packing_date->toDateString(),
+            ]
+        );
     }
 }

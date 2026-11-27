@@ -141,11 +141,22 @@
                                             @else
                                                 <div class="flex flex-wrap gap-1.5">
                                                     @foreach ($emp['batches'] as $bIdx => $batch)
+                                                        @php
+                                                            $txStatus = $batch->materialTransaction?->status ?? 'pending';
+                                                            [$statusText, $statusColor, $statusIcon] = match ($txStatus) {
+                                                                'approved' => ['Disetujui', 'success', 'heroicon-m-check'],
+                                                                'rejected' => ['Ditolak', 'danger', 'heroicon-m-x-mark'],
+                                                                default => ['Pending', 'warning', 'heroicon-m-clock'],
+                                                            };
+                                                        @endphp
                                                         <span class="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-stone-50 px-2 py-0.5 text-xs dark:border-white/10 dark:bg-white/5">
                                                             <strong class="text-red-900 dark:text-red-400">#{{ $bIdx + 1 }}:</strong>
                                                             <span>{{ $this->formatNumber((float) $batch->tobacco_used) }}kg</span>
                                                             <span class="text-stone-400">→</span>
                                                             <span class="font-medium text-emerald-600 dark:text-emerald-400">{{ $batch->produced_qty }}</span>/<span class="text-amber-600 dark:text-amber-400">{{ $batch->rejected_qty }}</span>
+                                                            <x-filament::badge size="sm" :color="$statusColor" :icon="$statusIcon">
+                                                                {{ $statusText }}
+                                                            </x-filament::badge>
                                                         </span>
                                                     @endforeach
                                                 </div>
@@ -170,13 +181,24 @@
                                                         + Ambil
                                                     </button>
                                                     @if (! empty($emp['batches']))
-                                                        <button
-                                                            type="button"
-                                                            wire:click="mountAction('inputDeposit', { employee_id: {{ $emp['id'] }}, station_id: {{ $station['id'] }} })"
-                                                            class="inline-flex min-h-10 items-center whitespace-nowrap rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 shadow-xs transition hover:border-emerald-600 hover:text-emerald-700 sm:min-h-0 sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-xs dark:border-white/15 dark:bg-white/5 dark:text-stone-200"
-                                                        >
-                                                            Setor
-                                                        </button>
+                                                        @if ($emp['has_approved_batches'])
+                                                            <button
+                                                                type="button"
+                                                                wire:click="mountAction('inputDeposit', { employee_id: {{ $emp['id'] }}, station_id: {{ $station['id'] }} })"
+                                                                class="inline-flex min-h-10 items-center whitespace-nowrap rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-sm font-semibold text-stone-700 shadow-xs transition hover:border-emerald-600 hover:text-emerald-700 sm:min-h-0 sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-xs dark:border-white/15 dark:bg-white/5 dark:text-stone-200"
+                                                            >
+                                                                Setor
+                                                            </button>
+                                                        @else
+                                                            <button
+                                                                type="button"
+                                                                disabled
+                                                                title="Menunggu persetujuan transaksi ambilan"
+                                                                class="inline-flex min-h-10 cursor-not-allowed items-center whitespace-nowrap rounded-xl border border-stone-200 bg-stone-100 px-3.5 py-2 text-sm font-semibold text-stone-400 opacity-60 sm:min-h-0 sm:rounded-lg sm:px-2.5 sm:py-1 sm:text-xs dark:border-white/10 dark:bg-white/5 dark:text-stone-500"
+                                                            >
+                                                                Setor
+                                                            </button>
+                                                        @endif
                                                     @endif
                                                 </div>
                                             </td>

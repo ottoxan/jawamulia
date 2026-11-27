@@ -29,12 +29,17 @@ class ProductionLogResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
+        $approvedLogsScope = fn (Builder $query): Builder => $query->whereHas(
+            'materialTransaction',
+            fn (Builder $transactionQuery): Builder => $transactionQuery->where('status', 'approved')
+        );
+
         return parent::getEloquentQuery()
-            ->with(['outputProduct', 'tobaccoMaterial', 'logs'])
-            ->withSum('logs as total_kg', 'tobacco_used')
-            ->withSum('logs as total_btg', 'produced_qty')
-            ->withSum('logs as total_str', 'rejected_qty')
-            ->withCount('logs as batches_count');
+            ->with(['outputProduct', 'tobaccoMaterial'])
+            ->withSum(['logs as total_kg' => $approvedLogsScope], 'tobacco_used')
+            ->withSum(['logs as total_btg' => $approvedLogsScope], 'produced_qty')
+            ->withSum(['logs as total_str' => $approvedLogsScope], 'rejected_qty')
+            ->withCount(['logs as batches_count' => $approvedLogsScope]);
     }
 
     public static function form(Schema $schema): Schema

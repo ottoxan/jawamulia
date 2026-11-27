@@ -22,7 +22,7 @@ class MaterialTransactionsTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->checkIfRecordIsSelectableUsing(fn (MaterialTransaction $record): bool => $record->status !== 'approved')
+            ->checkIfRecordIsSelectableUsing(fn (MaterialTransaction $record): bool => $record->status !== 'approved' && ! $record->isLinkedToLog())
             ->columns([
                 TextColumn::make('id')->label('ID')->toggleable(isToggledHiddenByDefault: true),
                 TextColumn::make('material.name')
@@ -71,7 +71,7 @@ class MaterialTransactionsTable
                         default => $state,
                     })
                     ->formatStateUsing(fn (string $state): string => match ($state) {
-                        'pending' => 'Menunngu Konfirmasi',
+                        'pending' => 'Menunggu Konfirmasi',
                         'approved' => 'Disetujui',
                         'rejected' => 'Ditolak',
                         default => $state,
@@ -151,28 +151,47 @@ class MaterialTransactionsTable
                         abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin']), 403);
 
                         DB::transaction(function () use ($record): void {
+                            $lockedRecord = MaterialTransaction::query()
+                                ->whereKey($record->id)
+                                ->lockForUpdate()
+                                ->first();
+
+                            if (! $lockedRecord || $lockedRecord->status !== 'pending') {
+                                Notification::make()
+                                    ->title('Transaksi sudah diproses sebelumnya')
+                                    ->warning()
+                                    ->send();
+
+                                return;
+                            }
+
                             $stock = MaterialStock::firstOrCreate(
-                                ['material_id' => $record->material_id],
+                                ['material_id' => $lockedRecord->material_id],
                                 ['quantity' => 0]
                             );
 
-                            if ($record->transaction_type === 'out') {
-                                if ($stock->quantity < $record->quantity) {
+                            $stock = MaterialStock::query()
+                                ->whereKey($stock->id)
+                                ->lockForUpdate()
+                                ->firstOrFail();
+
+                            if ($lockedRecord->transaction_type === 'out') {
+                                if ($stock->quantity < $lockedRecord->quantity) {
                                     Notification::make()
                                         ->title('Stok tidak mencukupi')
-                                        ->body("Stok saat ini ({$stock->quantity} {$record->material?->unit}) kurang dari jumlah keluar ({$record->quantity} {$record->material?->unit}).")
+                                        ->body("Stok saat ini ({$stock->quantity} {$lockedRecord->material?->unit}) kurang dari jumlah keluar ({$lockedRecord->quantity} {$lockedRecord->material?->unit}).")
                                         ->danger()
                                         ->send();
 
                                     return;
                                 }
 
-                                $stock->decrement('quantity', $record->quantity);
+                                $stock->decrement('quantity', $lockedRecord->quantity);
                             } else {
-                                $stock->increment('quantity', $record->quantity);
+                                $stock->increment('quantity', $lockedRecord->quantity);
                             }
 
-                            $record->update([
+                            $lockedRecord->update([
                                 'status' => 'approved',
                             ]);
 
@@ -214,7 +233,7 @@ class MaterialTransactionsTable
                     }),
                 EditAction::make()
                     ->label(fn (MaterialTransaction $record): string => $record->status === 'rejected' ? 'Revisi' : 'Ubah')
-                    ->visible(fn (MaterialTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && (auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin', 'prod_admin']) ?? false))
+                    ->visible(fn (MaterialTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && ! $record->isLinkedToLog() && (auth()->user()?->hasAnyRole(['super_admin', 'raw_admin', 'aux_admin', 'prod_admin']) ?? false))
                     ->mutateDataUsing(function (array $data, MaterialTransaction $record): array {
                         if ($record->status === 'rejected') {
                             $data['status'] = 'pending';

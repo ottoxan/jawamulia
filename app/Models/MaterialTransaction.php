@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class MaterialTransaction extends Model
 {
@@ -18,6 +19,13 @@ class MaterialTransaction extends Model
         'created_by',
     ];
 
+    protected static function booted(): void
+    {
+        static::deleting(function (MaterialTransaction $transaction): bool {
+            return $transaction->status !== 'approved' && ! $transaction->isLinkedToLog();
+        });
+    }
+
     public function material(): BelongsTo
     {
         return $this->belongsTo(Material::class);
@@ -26,5 +34,15 @@ class MaterialTransaction extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function productionLogs(): HasMany
+    {
+        return $this->hasMany(ProductionLog::class, 'material_transaction_id');
+    }
+
+    public function isLinkedToLog(): bool
+    {
+        return $this->productionLogs()->exists();
     }
 }
