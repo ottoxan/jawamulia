@@ -12,6 +12,7 @@ use App\Models\PackingLog;
 use App\Models\Product;
 use App\Models\ProductionDay;
 use App\Models\ProductionLog;
+use App\Models\ProductionStandards;
 use App\Models\ProductStock;
 use App\Models\ProductTransaction;
 use App\Models\User;
@@ -286,6 +287,24 @@ class DatabaseSeeder extends Seeder
             );
 
             $products[$product->code] = $product;
+        }
+
+        // 6b. Production Standards (production_standards)
+        $productionStandardsData = [
+            ['product' => 'PRD-SF-001', 'min' => 590, 'max' => 610],
+            ['product' => 'PRD-SF-002', 'min' => 580, 'max' => 600],
+            ['product' => 'PRD-FN-001', 'min' => 12, 'max' => 12],
+            ['product' => 'PRD-FN-002', 'min' => 16, 'max' => 16],
+        ];
+
+        foreach ($productionStandardsData as $standardData) {
+            ProductionStandards::updateOrCreate(
+                ['product_id' => $products[$standardData['product']]->id],
+                [
+                    'min' => $standardData['min'],
+                    'max' => $standardData['max'],
+                ]
+            );
         }
 
         // 7. Product Transactions (product_transaction)

@@ -11,6 +11,64 @@
     @endphp
 
     <div class="space-y-6">
+        {{-- Day Info Box --}}
+        <div class="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-sm sm:p-5 dark:border-white/10 dark:bg-stone-900">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                        <x-filament::icon icon="heroicon-o-arrow-down-tray" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Batangan (Input)</div>
+                        <div class="mt-0.5 truncate text-sm font-semibold text-stone-900 dark:text-white">
+                            {{ $day->inputProduct?->name ?? '-' }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-900/10 text-red-900 dark:bg-red-500/15 dark:text-red-400">
+                        <x-filament::icon icon="heroicon-o-cube" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Produk Jadi (Output)</div>
+                        <div class="mt-0.5 truncate text-sm font-semibold text-stone-900 dark:text-white">
+                            {{ $day->outputProduct?->name ?? '-' }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
+                        <x-filament::icon icon="heroicon-o-scale" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Isi Per {{ ucfirst($outputUnit) }}</div>
+                        <div class="mt-0.5 text-sm font-semibold tabular-nums text-stone-900 dark:text-white">
+                            {{ number_format((int) $day->sticks_per_pack, 0, ',', '.') }} btg/{{ $outputUnit }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl {{ $day->isClosed() ? 'bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' }}">
+                        <x-filament::icon :icon="$day->isClosed() ? 'heroicon-o-check-badge' : 'heroicon-o-lock-open'" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Status</div>
+                        <div class="mt-1">
+                            <x-filament::badge
+                                :color="$day->isClosed() ? 'success' : 'warning'"
+                                :icon="$day->isClosed() ? 'heroicon-m-check-badge' : 'heroicon-m-lock-open'"
+                            >
+                                {{ $day->isClosed() ? 'Ditutup' : 'Terbuka' }}
+                            </x-filament::badge>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         {{-- KPI Summary Strip --}}
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div class="rounded-2xl p-5 text-white shadow-sm" style="background: linear-gradient(145deg, #63171b 0%, #4a1014 100%);">

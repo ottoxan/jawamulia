@@ -51,15 +51,43 @@ class ProductionLogsTable
                     ->suffix(' btg')
                     ->sortable(),
                 TextColumn::make('selisih')
-                    ->label('Selisih STD 600')
-                    ->state(function (ProductionDay $record): int {
-                        $std = (int) round((float) ($record->total_kg ?? 0) * ProductionDay::STANDARD_STICKS_PER_KG);
+                    ->label('Selisih Standar')
+                    ->state(function (ProductionDay $record): string {
+                        $kg = (float) ($record->total_kg ?? 0);
                         $real = (int) ($record->total_btg ?? 0) + (int) ($record->total_str ?? 0);
+                        $eval = $record->evaluateStandard($kg, $real);
 
-                        return $real - $std;
+                        return match ($eval['status']) {
+                            'below' => number_format($eval['diff'], 0, ',', '.'),
+                            'above' => '+'.number_format($eval['diff'], 0, ',', '.'),
+                            'within' => 'Sesuai',
+                            default => '0',
+                        };
                     })
                     ->badge()
-                    ->color(fn (int $state): string => $state < 0 ? 'danger' : 'success'),
+                    ->color(function (ProductionDay $record): string {
+                        $kg = (float) ($record->total_kg ?? 0);
+                        $real = (int) ($record->total_btg ?? 0) + (int) ($record->total_str ?? 0);
+                        $eval = $record->evaluateStandard($kg, $real);
+
+                        return match ($eval['status']) {
+                            'below' => 'danger',
+                            'above' => 'warning',
+                            'within' => 'success',
+                            default => 'gray',
+                        };
+                    })
+                    ->tooltip(function (ProductionDay $record): string {
+                        $kg = (float) ($record->total_kg ?? 0);
+                        $real = (int) ($record->total_btg ?? 0) + (int) ($record->total_str ?? 0);
+                        $eval = $record->evaluateStandard($kg, $real);
+                        $unit = $record->outputProduct?->unit ?? 'btg';
+                        $targetText = $eval['std_min'] === $eval['std_max']
+                            ? number_format($eval['std_min'], 0, ',', '.')
+                            : number_format($eval['std_min'], 0, ',', '.').'–'.number_format($eval['std_max'], 0, ',', '.');
+
+                        return "Target: {$targetText} {$unit} (Standar: {$record->getStandardRangeLabel()} {$unit}/kg)";
+                    }),
                 TextColumn::make('status')
                     ->label('Status')
                     ->badge()

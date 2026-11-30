@@ -4,18 +4,81 @@
         $day = $this->record;
         $stations = $this->getStationsData();
         $totals = $this->getDailyTotals();
+        $outputUnit = $day->outputProduct?->unit ?? 'btg';
+        $standardRangeLabel = $day->getStandardRangeLabel();
         $filteredStations = $this->selectedStationId
             ? $stations->where('id', $this->selectedStationId)
             : $stations;
     @endphp
 
     <div class="space-y-6">
+        {{-- Day Info Box --}}
+        <div class="rounded-2xl border border-stone-200/80 bg-white p-4 shadow-sm sm:p-5 dark:border-white/10 dark:bg-stone-900">
+            <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-900/10 text-red-900 dark:bg-red-500/15 dark:text-red-400">
+                        <x-filament::icon icon="heroicon-o-cube" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Produk</div>
+                        <div class="mt-0.5 truncate text-sm font-semibold text-stone-900 dark:text-white">
+                            {{ $day->outputProduct?->name ?? '-' }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400">
+                        <x-filament::icon icon="heroicon-o-sparkles" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Bahan Tembakau</div>
+                        <div class="mt-0.5 truncate text-sm font-semibold text-stone-900 dark:text-white">
+                            {{ $day->tobaccoMaterial?->name ?? '-' }}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 dark:bg-sky-500/15 dark:text-sky-400">
+                        <x-filament::icon icon="heroicon-o-scale" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Standar Produksi</div>
+                        <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-sm font-semibold tabular-nums text-stone-900 dark:text-white">
+                            <span>{{ $standardRangeLabel }} {{ $outputUnit }}/kg</span>
+                            @if (! $day->hasProductStandard())
+                                <span class="text-xs font-normal text-stone-400">(Default)</span>
+                            @endif
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl {{ $day->isClosed() ? 'bg-emerald-500/10 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400' : 'bg-amber-500/10 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400' }}">
+                        <x-filament::icon :icon="$day->isClosed() ? 'heroicon-o-check-badge' : 'heroicon-o-lock-open'" class="size-5" />
+                    </div>
+                    <div class="min-w-0">
+                        <div class="text-xs font-medium text-stone-500 dark:text-stone-400">Status</div>
+                        <div class="mt-1">
+                            <x-filament::badge
+                                :color="$day->isClosed() ? 'success' : 'warning'"
+                                :icon="$day->isClosed() ? 'heroicon-m-check-badge' : 'heroicon-m-lock-open'"
+                            >
+                                {{ $day->isClosed() ? 'Ditutup' : 'Terbuka' }}
+                            </x-filament::badge>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         {{-- KPI Summary Strip --}}
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div class="rounded-2xl p-5 text-white shadow-sm" style="background: linear-gradient(145deg, #63171b 0%, #4a1014 100%);">
                 <div class="text-xs font-medium text-white/80">Total Tembakau ({{ $totals['batches'] }}x Ambilan)</div>
                 <div class="mt-1 text-2xl font-semibold tabular-nums">{{ $this->formatNumber($totals['kg']) }} KG</div>
-                <div class="mt-1 text-xs text-white/75">Standar 600: {{ number_format($totals['std'], 0, ',', '.') }} btg</div>
+                <div class="mt-1 text-xs text-white/75">Standar ({{ $standardRangeLabel }}): {{ $this->formatStandardTarget($totals['std_min'], $totals['std_max']) }} {{ $outputUnit }}</div>
             </div>
 
             <div class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-stone-900">
@@ -39,8 +102,16 @@
                 <div class="mt-1 text-2xl font-semibold tabular-nums text-stone-900 dark:text-white">
                     {{ number_format($totals['real'], 0, ',', '.') }} btg
                 </div>
-                <div class="mt-1 text-xs font-medium {{ $totals['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
-                    Selisih Standar: {{ $totals['diff'] > 0 ? '+' : '' }}{{ number_format($totals['diff'], 0, ',', '.') }} btg
+                @php
+                    $totalDiffColor = match ($totals['std_status']) {
+                        'below' => 'text-red-600 dark:text-red-400',
+                        'above' => 'text-amber-600 dark:text-amber-400',
+                        'within' => 'text-emerald-600 dark:text-emerald-400',
+                        default => 'text-stone-500 dark:text-stone-400',
+                    };
+                @endphp
+                <div class="mt-1 text-xs font-medium {{ $totalDiffColor }}">
+                    Selisih Standar: {{ $this->formatStandardDiff($totals['diff'], $totals['std_status']) }}{{ in_array($totals['std_status'], ['below', 'above'], true) ? " {$outputUnit}" : '' }}
                 </div>
             </div>
         </div>
@@ -98,7 +169,7 @@
                                 <th class="px-3 py-3 text-right">Total KG</th>
                                 <th class="px-3 py-3 text-right">Total BTG</th>
                                 <th class="px-3 py-3 text-right">Total STR</th>
-                                <th class="px-3 py-3 text-right">STD 600</th>
+                                <th class="px-3 py-3 text-right">STD {{ $standardRangeLabel }}</th>
                                 <th class="px-3 py-3 text-right">BTG + STR</th>
                                 <th class="px-3 py-3 text-right">Selisih</th>
                                 @if (! $day->isClosed())
@@ -108,6 +179,14 @@
                         </thead>
                         <tbody class="divide-y divide-stone-200/70 dark:divide-white/10">
                             @forelse ($filteredStations as $station)
+                                @php
+                                    $stationDiffColor = match ($station['std_status']) {
+                                        'below' => 'text-red-600 dark:text-red-400',
+                                        'above' => 'text-amber-600 dark:text-amber-400',
+                                        'within' => 'text-emerald-600 dark:text-emerald-400',
+                                        default => 'text-stone-500 dark:text-stone-400',
+                                    };
+                                @endphp
                                 {{-- Station Group Header --}}
                                 <tr class="bg-stone-100/80 font-semibold dark:bg-white/5">
                                     <td colspan="2" class="px-4 py-2.5 text-stone-900 dark:text-white">
@@ -119,10 +198,10 @@
                                     <td class="px-3 py-2.5 text-right">{{ $this->formatNumber($station['kg']) }} kg</td>
                                     <td class="px-3 py-2.5 text-right text-emerald-600 dark:text-emerald-400">{{ number_format($station['btg'], 0, ',', '.') }}</td>
                                     <td class="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{{ number_format($station['str'], 0, ',', '.') }}</td>
-                                    <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($station['std'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ $this->formatStandardTarget($station['std_min'], $station['std_max']) }}</td>
                                     <td class="px-3 py-2.5 text-right">{{ number_format($station['real'], 0, ',', '.') }}</td>
-                                    <td class="px-3 py-2.5 text-right {{ $station['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
-                                        {{ number_format($station['diff'], 0, ',', '.') }}
+                                    <td class="px-3 py-2.5 text-right {{ $stationDiffColor }}">
+                                        {{ $this->formatStandardDiff($station['diff'], $station['std_status']) }}
                                     </td>
                                     @if (! $day->isClosed())
                                         <td class="px-4 py-2.5"></td>
@@ -165,10 +244,18 @@
                                         <td class="px-3 py-2.5 text-right font-medium">{{ $this->formatNumber($emp['kg']) }} kg</td>
                                         <td class="px-3 py-2.5 text-right">{{ number_format($emp['btg'], 0, ',', '.') }}</td>
                                         <td class="px-3 py-2.5 text-right">{{ number_format($emp['str'], 0, ',', '.') }}</td>
-                                        <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($emp['std'], 0, ',', '.') }}</td>
+                                        @php
+                                            $empDiffColor = match ($emp['std_status']) {
+                                                'below' => 'text-red-600 dark:text-red-400',
+                                                'above' => 'text-amber-600 dark:text-amber-400',
+                                                'within' => 'text-emerald-600 dark:text-emerald-400',
+                                                default => '',
+                                            };
+                                        @endphp
+                                        <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ $this->formatStandardTarget($emp['std_min'], $emp['std_max']) }}</td>
                                         <td class="px-3 py-2.5 text-right">{{ number_format($emp['real'], 0, ',', '.') }}</td>
-                                        <td class="px-3 py-2.5 text-right font-medium {{ $emp['diff'] < 0 ? 'text-red-600 dark:text-red-400' : '' }}">
-                                            {{ number_format($emp['diff'], 0, ',', '.') }}
+                                        <td class="px-3 py-2.5 text-right font-medium {{ $empDiffColor }}">
+                                            {{ $this->formatStandardDiff($emp['diff'], $emp['std_status']) }}
                                         </td>
                                         @if (! $day->isClosed())
                                             <td class="px-4 py-2.5 text-right">
@@ -236,23 +323,31 @@
                                 <th class="px-3 py-3 text-right">Total KG</th>
                                 <th class="px-3 py-3 text-right">Total BTG</th>
                                 <th class="px-3 py-3 text-right">Total STR</th>
-                                <th class="px-3 py-3 text-right">STD 600</th>
+                                <th class="px-3 py-3 text-right">STD {{ $standardRangeLabel }}</th>
                                 <th class="px-3 py-3 text-right">BTG + STR</th>
                                 <th class="px-4 py-3 text-right">Selisih</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-stone-200/70 dark:divide-white/10">
                             @foreach ($stations as $station)
+                                @php
+                                    $rekapDiffColor = match ($station['std_status']) {
+                                        'below' => 'text-red-600 dark:text-red-400',
+                                        'above' => 'text-amber-600 dark:text-amber-400',
+                                        'within' => 'text-emerald-600 dark:text-emerald-400',
+                                        default => 'text-stone-500 dark:text-stone-400',
+                                    };
+                                @endphp
                                 <tr class="hover:bg-red-900/5">
                                     <td class="px-4 py-2.5 font-semibold text-stone-900 dark:text-white">{{ $station['name'] }}</td>
                                     <td class="px-3 py-2.5 text-right">{{ $station['batches_count'] }}x</td>
                                     <td class="px-3 py-2.5 text-right font-medium">{{ $this->formatNumber($station['kg']) }} kg</td>
                                     <td class="px-3 py-2.5 text-right font-semibold text-emerald-600 dark:text-emerald-400">{{ number_format($station['btg'], 0, ',', '.') }}</td>
                                     <td class="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{{ number_format($station['str'], 0, ',', '.') }}</td>
-                                    <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($station['std'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ $this->formatStandardTarget($station['std_min'], $station['std_max']) }}</td>
                                     <td class="px-3 py-2.5 text-right font-medium">{{ number_format($station['real'], 0, ',', '.') }}</td>
-                                    <td class="px-4 py-2.5 text-right font-semibold {{ $station['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
-                                        {{ number_format($station['diff'], 0, ',', '.') }}
+                                    <td class="px-4 py-2.5 text-right font-semibold {{ $rekapDiffColor }}">
+                                        {{ $this->formatStandardDiff($station['diff'], $station['std_status']) }}
                                     </td>
                                 </tr>
                             @endforeach
@@ -264,10 +359,10 @@
                                 <td class="px-3 py-3 text-right">{{ $this->formatNumber($totals['kg']) }} kg</td>
                                 <td class="px-3 py-3 text-right text-emerald-600 dark:text-emerald-400">{{ number_format($totals['btg'], 0, ',', '.') }}</td>
                                 <td class="px-3 py-3 text-right text-amber-600 dark:text-amber-400">{{ number_format($totals['str'], 0, ',', '.') }}</td>
-                                <td class="px-3 py-3 text-right">{{ number_format($totals['std'], 0, ',', '.') }}</td>
+                                <td class="px-3 py-3 text-right">{{ $this->formatStandardTarget($totals['std_min'], $totals['std_max']) }}</td>
                                 <td class="px-3 py-3 text-right">{{ number_format($totals['real'], 0, ',', '.') }}</td>
-                                <td class="px-4 py-3 text-right {{ $totals['diff'] < 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400' }}">
-                                    {{ number_format($totals['diff'], 0, ',', '.') }}
+                                <td class="px-4 py-3 text-right {{ $totalDiffColor }}">
+                                    {{ $this->formatStandardDiff($totals['diff'], $totals['std_status']) }}
                                 </td>
                             </tr>
                         </tfoot>

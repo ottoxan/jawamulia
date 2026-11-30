@@ -53,11 +53,7 @@ class ManagePackingDay extends Page
 
     public function getSubheading(): ?string
     {
-        /** @var PackingDay $day */
-        $day = $this->record;
-        $statusText = $day->isClosed() ? 'Ditutup' : 'Terbuka';
-
-        return "Input: {$day->inputProduct?->name} → Output: {$day->outputProduct?->name} ({$day->sticks_per_pack} btg/bks) • Status: {$statusText}";
+        return null;
     }
 
     protected function getHeaderActions(): array
@@ -699,24 +695,68 @@ class ManagePackingDay extends Page
                             ->label('Hasil Kemas')
                             ->integer()
                             ->minValue(0)
+                            ->maxValue(function (Get $get): int {
+                                $used = (int) ($get('product_used') ?? 0);
+                                $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
+
+                                return (int) floor($used / $sticksPerPack);
+                            })
+                            ->live(onBlur: true)
                             ->default(0)
                             ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
                             ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
                             ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
                             ->suffix(fn (): string => $this->record->outputProduct?->unit ?? 'bks')
-                            ->helperText(fn (Get $get): ?string => match ($get('transaction_status')) {
-                                'approved' => null,
-                                'rejected' => 'Ambilan ditolak — tidak bisa input setoran.',
-                                default => 'Menunggu persetujuan transaksi ambilan.',
+                            ->rule(function (Get $get): \Closure {
+                                return function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                                    $used = (int) ($get('product_used') ?? 0);
+                                    $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
+                                    $packed = (int) $value;
+                                    $rejected = (int) ($get('rejected_qty') ?? 0);
+                                    $realSticks = ($packed * $sticksPerPack) + $rejected;
+
+                                    if ($realSticks > $used) {
+                                        $fail('Total realisasi ('.number_format($realSticks, 0, ',', '.').' btg) melebihi batangan diambil ('.number_format($used, 0, ',', '.').' btg).');
+                                    }
+                                };
+                            })
+                            ->validationMessages([
+                                'max' => 'Hasil kemas melebihi maksimal dari jumlah batangan yang diambil.',
+                            ])
+                            ->helperText(function (Get $get): ?string {
+                                if ($get('transaction_status') === 'rejected') {
+                                    return 'Ambilan ditolak — tidak bisa input setoran.';
+                                }
+
+                                if ($get('transaction_status') !== 'approved') {
+                                    return 'Menunggu persetujuan transaksi ambilan.';
+                                }
+
+                                $used = (int) ($get('product_used') ?? 0);
+                                $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
+                                $maxPacks = (int) floor($used / $sticksPerPack);
+                                $unit = $this->record->outputProduct?->unit ?? 'bks';
+
+                                return 'Maksimal: '.number_format($maxPacks, 0, ',', '.')." {$unit}";
                             }),
                         TextInput::make('rejected_qty')
                             ->label('Sortir / Reject')
                             ->integer()
                             ->minValue(0)
+                            ->maxValue(function (Get $get): int {
+                                $used = (int) ($get('product_used') ?? 0);
+                                $packed = (int) ($get('packed_qty') ?? 0);
+                                $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
+
+                                return max(0, $used - ($packed * $sticksPerPack));
+                            })
                             ->default(0)
                             ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
                             ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
                             ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->validationMessages([
+                                'max' => 'Total hasil kemas + sortir melebihi jumlah batangan yang diambil.',
+                            ])
                             ->suffix('btg'),
                     ]),
             ])
@@ -735,9 +775,11 @@ class ManagePackingDay extends Page
 
                 $employeeId = (int) ($arguments['employee_id'] ?? 0);
                 $batches = $data['batches'] ?? [];
+                $sticksPerPack = max(1, (int) $day->sticks_per_pack);
                 $updatedCount = 0;
+                $exceededBatch = null;
 
-                DB::transaction(function () use ($day, $employeeId, $batches, &$updatedCount): void {
+                DB::transaction(function () use ($day, $employeeId, $batches, $sticksPerPack, &$updatedCount, &$exceededBatch): void {
                     foreach ($batches as $batch) {
                         $logId = (int) ($batch['id'] ?? 0);
 
@@ -745,16 +787,48 @@ class ManagePackingDay extends Page
                             continue;
                         }
 
-                        $updatedCount += $day->logs()
+                        $log = $day->logs()
                             ->whereKey($logId)
                             ->where('employee_id', $employeeId)
                             ->whereHas('inputProductTransaction', fn ($query) => $query->where('status', 'approved'))
-                            ->update([
-                                'packed_qty' => (int) ($batch['packed_qty'] ?? 0),
-                                'rejected_qty' => (int) ($batch['rejected_qty'] ?? 0),
-                            ]);
+                            ->first();
+
+                        if (! $log) {
+                            continue;
+                        }
+
+                        $packedQty = (int) ($batch['packed_qty'] ?? 0);
+                        $rejectedQty = (int) ($batch['rejected_qty'] ?? 0);
+                        $realSticks = ($packedQty * $sticksPerPack) + $rejectedQty;
+
+                        if ($realSticks > (int) $log->product_used) {
+                            $exceededBatch = [
+                                'batch_number' => $log->batch_number,
+                                'real' => $realSticks,
+                                'used' => (int) $log->product_used,
+                            ];
+
+                            return;
+                        }
+
+                        $log->update([
+                            'packed_qty' => $packedQty,
+                            'rejected_qty' => $rejectedQty,
+                        ]);
+
+                        $updatedCount++;
                     }
                 });
+
+                if ($exceededBatch !== null) {
+                    Notification::make()
+                        ->title("Setoran Ambilan #{$exceededBatch['batch_number']} melebihi batangan diambil")
+                        ->body('Total realisasi ('.number_format($exceededBatch['real'], 0, ',', '.').' btg) melebihi batangan diambil ('.number_format($exceededBatch['used'], 0, ',', '.').' btg).')
+                        ->danger()
+                        ->send();
+
+                    return;
+                }
 
                 if ($updatedCount === 0) {
                     Notification::make()

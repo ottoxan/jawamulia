@@ -42,7 +42,7 @@ class ManageProductionDay extends Page
     public function mount(int|string $record): void
     {
         $this->record = $this->resolveRecord($record);
-        $this->record->load(['outputProduct', 'tobaccoMaterial', 'closedBy']);
+        $this->record->load(['outputProduct.productionStandard', 'tobaccoMaterial', 'closedBy']);
     }
 
     public function getTitle(): string|Htmlable
@@ -55,11 +55,7 @@ class ManageProductionDay extends Page
 
     public function getSubheading(): ?string
     {
-        /** @var ProductionDay $day */
-        $day = $this->record;
-        $statusText = $day->isClosed() ? 'Ditutup' : 'Terbuka';
-
-        return "Produk: {$day->outputProduct?->name} • Bahan Tembakau: {$day->tobaccoMaterial?->name} • Status: {$statusText}";
+        return null;
     }
 
     protected function getHeaderActions(): array
@@ -826,22 +822,21 @@ class ManageProductionDay extends Page
             ->get()
             ->groupBy('employee_id');
 
-        return $stations->map(function (WorkingStation $station) use ($logsByEmployee): array {
+        return $stations->map(function (WorkingStation $station) use ($day, $logsByEmployee): array {
             $stationKg = 0.0;
             $stationBtg = 0;
             $stationStr = 0;
             $stationBatches = 0;
 
-            $employees = $station->employees->map(function (Employee $employee) use ($logsByEmployee, &$stationKg, &$stationBtg, &$stationStr, &$stationBatches): array {
+            $employees = $station->employees->map(function (Employee $employee) use ($day, $logsByEmployee, &$stationKg, &$stationBtg, &$stationStr, &$stationBatches): array {
                 /** @var Collection<int, ProductionLog> $empLogs */
                 $empLogs = $logsByEmployee->get($employee->id, collect());
 
                 $empKg = (float) $empLogs->sum('tobacco_used');
                 $empBtg = (int) $empLogs->sum('produced_qty');
                 $empStr = (int) $empLogs->sum('rejected_qty');
-                $empStd = (int) round($empKg * ProductionDay::STANDARD_STICKS_PER_KG);
                 $empReal = $empBtg + $empStr;
-                $empDiff = $empReal - $empStd;
+                $empEval = $day->evaluateStandard($empKg, $empReal);
 
                 $stationKg += $empKg;
                 $stationBtg += $empBtg;
@@ -856,14 +851,16 @@ class ManageProductionDay extends Page
                     'kg' => $empKg,
                     'btg' => $empBtg,
                     'str' => $empStr,
-                    'std' => $empStd,
+                    'std_min' => $empEval['std_min'],
+                    'std_max' => $empEval['std_max'],
+                    'std_status' => $empEval['status'],
                     'real' => $empReal,
-                    'diff' => $empDiff,
+                    'diff' => $empEval['diff'],
                 ];
             });
 
-            $stationStd = (int) round($stationKg * ProductionDay::STANDARD_STICKS_PER_KG);
             $stationReal = $stationBtg + $stationStr;
+            $stationEval = $day->evaluateStandard($stationKg, $stationReal);
 
             return [
                 'id' => $station->id,
@@ -874,37 +871,62 @@ class ManageProductionDay extends Page
                 'kg' => $stationKg,
                 'btg' => $stationBtg,
                 'str' => $stationStr,
-                'std' => $stationStd,
+                'std_min' => $stationEval['std_min'],
+                'std_max' => $stationEval['std_max'],
+                'std_status' => $stationEval['status'],
                 'real' => $stationReal,
-                'diff' => $stationReal - $stationStd,
+                'diff' => $stationEval['diff'],
             ];
         });
     }
 
     /**
-     * @return array{kg: float, btg: int, str: int, std: int, real: int, diff: int, batches: int, reject_ratio: float}
+     * @return array{kg: float, btg: int, str: int, std_min: int, std_max: int, std_status: string, real: int, diff: int, batches: int, reject_ratio: float}
      */
     public function getDailyTotals(): array
     {
+        /** @var ProductionDay $day */
+        $day = $this->record;
         $stations = $this->getStationsData();
 
         $kg = (float) $stations->sum('kg');
         $btg = (int) $stations->sum('btg');
         $str = (int) $stations->sum('str');
         $batches = (int) $stations->sum('batches_count');
-        $std = (int) round($kg * ProductionDay::STANDARD_STICKS_PER_KG);
         $real = $btg + $str;
+        $eval = $day->evaluateStandard($kg, $real);
 
         return [
             'kg' => $kg,
             'btg' => $btg,
             'str' => $str,
-            'std' => $std,
+            'std_min' => $eval['std_min'],
+            'std_max' => $eval['std_max'],
+            'std_status' => $eval['status'],
             'real' => $real,
-            'diff' => $real - $std,
+            'diff' => $eval['diff'],
             'batches' => $batches,
             'reject_ratio' => $real > 0 ? round(($str / $real) * 100, 1) : 0.0,
         ];
+    }
+
+    public function formatStandardTarget(int $min, int $max): string
+    {
+        if ($min === $max) {
+            return number_format($min, 0, ',', '.');
+        }
+
+        return number_format($min, 0, ',', '.').'–'.number_format($max, 0, ',', '.');
+    }
+
+    public function formatStandardDiff(int $diff, string $status): string
+    {
+        return match ($status) {
+            'below' => number_format($diff, 0, ',', '.'),
+            'above' => '+'.number_format($diff, 0, ',', '.'),
+            'within' => 'Sesuai',
+            default => '0',
+        };
     }
 
     public function formatNumber(float $value): string

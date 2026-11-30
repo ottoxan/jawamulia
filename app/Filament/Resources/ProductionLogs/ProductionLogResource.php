@@ -35,7 +35,7 @@ class ProductionLogResource extends Resource
         );
 
         return parent::getEloquentQuery()
-            ->with(['outputProduct', 'tobaccoMaterial'])
+            ->with(['outputProduct.productionStandard', 'tobaccoMaterial'])
             ->withSum(['logs as total_kg' => $approvedLogsScope], 'tobacco_used')
             ->withSum(['logs as total_btg' => $approvedLogsScope], 'produced_qty')
             ->withSum(['logs as total_str' => $approvedLogsScope], 'rejected_qty')

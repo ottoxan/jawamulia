@@ -64,4 +64,74 @@ class ProductionDay extends Model
     {
         return $this->status === 'closed';
     }
+
+    public function hasProductStandard(): bool
+    {
+        return $this->outputProduct?->productionStandard !== null;
+    }
+
+    public function getStandardMinPerKg(): int
+    {
+        return (int) ($this->outputProduct?->productionStandard?->min ?? self::STANDARD_STICKS_PER_KG);
+    }
+
+    public function getStandardMaxPerKg(): int
+    {
+        return (int) ($this->outputProduct?->productionStandard?->max ?? self::STANDARD_STICKS_PER_KG);
+    }
+
+    public function getStandardRangeLabel(): string
+    {
+        $min = $this->getStandardMinPerKg();
+        $max = $this->getStandardMaxPerKg();
+
+        if ($min === $max) {
+            return number_format($min, 0, ',', '.');
+        }
+
+        return number_format($min, 0, ',', '.').'–'.number_format($max, 0, ',', '.');
+    }
+
+    /**
+     * @return array{std_min: int, std_max: int, diff: int, status: string}
+     */
+    public function evaluateStandard(float $kg, int $real): array
+    {
+        $stdMin = (int) round($kg * $this->getStandardMinPerKg());
+        $stdMax = (int) round($kg * $this->getStandardMaxPerKg());
+
+        if ($kg <= 0) {
+            return [
+                'std_min' => 0,
+                'std_max' => 0,
+                'diff' => 0,
+                'status' => 'none',
+            ];
+        }
+
+        if ($real < $stdMin) {
+            return [
+                'std_min' => $stdMin,
+                'std_max' => $stdMax,
+                'diff' => $real - $stdMin,
+                'status' => 'below',
+            ];
+        }
+
+        if ($real > $stdMax) {
+            return [
+                'std_min' => $stdMin,
+                'std_max' => $stdMax,
+                'diff' => $real - $stdMax,
+                'status' => 'above',
+            ];
+        }
+
+        return [
+            'std_min' => $stdMin,
+            'std_max' => $stdMax,
+            'diff' => 0,
+            'status' => 'within',
+        ];
+    }
 }

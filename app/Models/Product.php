@@ -43,4 +43,9 @@ class Product extends Model
     {
         return $this->hasMany(BomItem::class, 'product_id');
     }
+
+    public function productionStandard(): HasOne
+    {
+        return $this->hasOne(ProductionStandards::class, 'product_id');
+    }
 }
