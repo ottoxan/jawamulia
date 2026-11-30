@@ -30,23 +30,38 @@ class ProductTransactionForm
                     ->columnSpan(2)
                     ->live()
                     ->required(),
+                ToggleButtons::make('stock_type')
+                    ->label('Tipe Stok')
+                    ->columnSpan(2)
+                    ->live()
+                    ->default('good')
+                    ->options([
+                        'good' => 'Bagus (Good)',
+                        'rejected' => 'Rusak (Rejected)',
+                    ])
+                    ->colors([
+                        'good' => 'success',
+                        'rejected' => 'danger',
+                    ])
+                    ->inline()
+                    ->required(),
                 TextEntry::make('available_stock')
                     ->label('Stok Tersedia')
                     ->columnSpan(2)
                     ->visible(fn (Get $get): bool => filled($get('product_id')) && $get('transaction_type') === 'out')
                     ->badge()
-                    ->color(fn (Get $get, ?ProductTransaction $record): string => self::getAvailableStock((int) $get('product_id'), $record?->id)['available'] > 0 ? 'success' : 'danger')
+                    ->color(fn (Get $get, ?ProductTransaction $record): string => self::getAvailableStock((int) $get('product_id'), (string) ($get('stock_type') ?? 'good'), $record?->id)['available'] > 0 ? 'success' : 'danger')
                     ->state(function (Get $get, ?ProductTransaction $record): string {
                         $product = Product::find($get('product_id'));
                         $unit = $product?->unit ?? 'unit';
-                        $stock = self::getAvailableStock((int) $get('product_id'), $record?->id);
+                        $stock = self::getAvailableStock((int) $get('product_id'), (string) ($get('stock_type') ?? 'good'), $record?->id);
 
-                        return number_format($stock['good'], 0, ',', '.')." {$unit}";
+                        return number_format($stock['current'], 0, ',', '.')." {$unit}";
                     })
                     ->helperText(function (Get $get, ?ProductTransaction $record): ?string {
                         $product = Product::find($get('product_id'));
                         $unit = $product?->unit ?? 'unit';
-                        $stock = self::getAvailableStock((int) $get('product_id'), $record?->id);
+                        $stock = self::getAvailableStock((int) $get('product_id'), (string) ($get('stock_type') ?? 'good'), $record?->id);
 
                         if ($stock['pending'] <= 0) {
                             return null;
@@ -65,7 +80,7 @@ class ProductTransactionForm
                             return null;
                         }
 
-                        return self::getAvailableStock((int) $get('product_id'), $record?->id)['available'];
+                        return self::getAvailableStock((int) $get('product_id'), (string) ($get('stock_type') ?? 'good'), $record?->id)['available'];
                     })
                     ->validationMessages([
                         'min' => 'Jumlah harus minimal 1.',
@@ -110,30 +125,31 @@ class ProductTransactionForm
     }
 
     /**
-     * @return array{good: int, pending: int, available: int}
+     * @return array{current: int, pending: int, available: int}
      */
-    protected static function getAvailableStock(int $productId, ?int $ignoreTransactionId = null): array
+    protected static function getAvailableStock(int $productId, string $stockType = 'good', ?int $ignoreTransactionId = null): array
     {
         if ($productId <= 0) {
-            return ['good' => 0, 'pending' => 0, 'available' => 0];
+            return ['current' => 0, 'pending' => 0, 'available' => 0];
         }
 
-        $good = (int) (ProductStock::query()
+        $current = (int) (ProductStock::query()
             ->where('product_id', $productId)
-            ->where('stock_type', 'good')
+            ->where('stock_type', $stockType)
             ->value('quantity') ?? 0);
 
         $pending = (int) ProductTransaction::query()
             ->where('product_id', $productId)
+            ->where('stock_type', $stockType)
             ->where('transaction_type', 'out')
             ->where('status', 'pending')
             ->when($ignoreTransactionId, fn ($query) => $query->whereKeyNot($ignoreTransactionId))
             ->sum('quantity');
 
         return [
-            'good' => $good,
+            'current' => $current,
             'pending' => $pending,
-            'available' => max(0, $good - $pending),
+            'available' => max(0, $current - $pending),
         ];
     }
 }

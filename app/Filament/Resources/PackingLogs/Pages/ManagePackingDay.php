@@ -103,8 +103,8 @@ class ManagePackingDay extends Page
                     $prefix = $warnings !== [] ? implode("\n", $warnings)."\n\n" : '';
 
                     return $prefix."Menutup hari ini akan mengunci seluruh input ambilan & setoran kemas, serta membuat:\n"
-                        ."1. Transaksi Produk Jadi Masuk (Pending): {$packed} {$unit} {$day->outputProduct?->name}\n"
-                        ."2. Menambah stok reject batangan sebanyak {$rejected} {$day->inputProduct?->unit}.\n"
+                        ."1. Transaksi Produk Jadi Bagus Masuk (Pending): {$packed} {$unit} {$day->outputProduct?->name}\n"
+                        ."2. Transaksi Produk Rusak/Reject Masuk (Pending): {$rejected} {$day->inputProduct?->unit} {$day->inputProduct?->name}.\n"
                         .'(Transaksi keluar batangan setengah jadi sudah otomatis dibuat setiap kali ambilan disimpan.)';
                 })
                 ->modalSubmitActionLabel('Ya, Tutup & Setujui')
@@ -157,6 +157,7 @@ class ManagePackingDay extends Page
                         if ($totals['packed'] > 0) {
                             ProductTransaction::create([
                                 'product_id' => $day->output_product_id,
+                                'stock_type' => 'good',
                                 'transaction_type' => 'in',
                                 'quantity' => $totals['packed'],
                                 'transaction_date' => $day->packing_date->toDateString(),
@@ -167,14 +168,16 @@ class ManagePackingDay extends Page
                         }
 
                         if ($totals['rejected'] > 0) {
-                            $rejectedStock = ProductStock::firstOrCreate(
-                                [
-                                    'product_id' => $day->input_product_id,
-                                    'stock_type' => 'rejected',
-                                ],
-                                ['quantity' => 0]
-                            );
-                            $rejectedStock->increment('quantity', $totals['rejected']);
+                            ProductTransaction::create([
+                                'product_id' => $day->input_product_id,
+                                'stock_type' => 'rejected',
+                                'transaction_type' => 'in',
+                                'quantity' => $totals['rejected'],
+                                'transaction_date' => $day->packing_date->toDateString(),
+                                'status' => 'pending',
+                                'notes' => "Hasil sortir / reject kemas tanggal {$dateLabel} ({$totals['rejected']} {$day->inputProduct?->unit}, Output: {$day->outputProduct?->name}).",
+                                'created_by' => auth()->id(),
+                            ]);
                         }
 
                         $day->update([
@@ -225,6 +228,7 @@ class ManagePackingDay extends Page
 
                 $pendingOut = (int) ProductTransaction::query()
                     ->where('product_id', $day->input_product_id)
+                    ->where('stock_type', 'good')
                     ->where('transaction_type', 'out')
                     ->where('status', 'pending')
                     ->sum('quantity');
@@ -392,6 +396,7 @@ class ManagePackingDay extends Page
 
                     $transaction = ProductTransaction::create([
                         'product_id' => $day->input_product_id,
+                        'stock_type' => 'good',
                         'transaction_type' => 'out',
                         'quantity' => $used,
                         'transaction_date' => $day->packing_date->toDateString(),
@@ -475,6 +480,7 @@ class ManagePackingDay extends Page
 
                 $pendingOut = (int) ProductTransaction::query()
                     ->where('product_id', $day->input_product_id)
+                    ->where('stock_type', 'good')
                     ->where('transaction_type', 'out')
                     ->where('status', 'pending')
                     ->sum('quantity');

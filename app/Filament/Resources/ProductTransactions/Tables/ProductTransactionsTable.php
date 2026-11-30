@@ -42,6 +42,18 @@ class ProductTransactionsTable
                     })
                     ->searchable()
                     ->sortable(),
+                TextColumn::make('stock_type')
+                    ->label('Tipe Stok')
+                    ->badge()
+                    ->formatStateUsing(fn (?string $state): string => match ($state) {
+                        'rejected' => 'Rusak (Rejected)',
+                        default => 'Bagus (Good)',
+                    })
+                    ->color(fn (?string $state): string => match ($state) {
+                        'rejected' => 'danger',
+                        default => 'success',
+                    })
+                    ->sortable(),
                 TextColumn::make('quantity')
                     ->label('Jumlah')
                     ->formatStateUsing(fn ($state, $record): string => "{$state} {$record->product?->unit}")
@@ -133,7 +145,10 @@ class ProductTransactionsTable
                             return false;
                         }
 
-                        $currentStock = $record->product?->goodStock?->quantity ?? 0;
+                        $stockType = $record->stock_type ?? 'good';
+                        $currentStock = $stockType === 'rejected'
+                            ? ($record->product?->rejectedStock?->quantity ?? 0)
+                            : ($record->product?->goodStock?->quantity ?? 0);
 
                         return $currentStock < $record->quantity;
                     })
@@ -142,7 +157,10 @@ class ProductTransactionsTable
                             return null;
                         }
 
-                        $currentStock = $record->product?->goodStock?->quantity ?? 0;
+                        $stockType = $record->stock_type ?? 'good';
+                        $currentStock = $stockType === 'rejected'
+                            ? ($record->product?->rejectedStock?->quantity ?? 0)
+                            : ($record->product?->goodStock?->quantity ?? 0);
 
                         if ($currentStock < $record->quantity) {
                             return "Stok tidak mencukupi (Tersedia: {$currentStock} {$record->product?->unit})";
@@ -172,10 +190,12 @@ class ProductTransactionsTable
                                 return;
                             }
 
+                            $stockType = $lockedRecord->stock_type ?? 'good';
+
                             $stock = ProductStock::firstOrCreate(
                                 [
                                     'product_id' => $lockedRecord->product_id,
-                                    'stock_type' => 'good',
+                                    'stock_type' => $stockType,
                                 ],
                                 ['quantity' => 0]
                             );

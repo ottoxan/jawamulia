@@ -8,7 +8,6 @@ use App\Models\MaterialStock;
 use App\Models\MaterialTransaction;
 use App\Models\ProductionDay;
 use App\Models\ProductionLog;
-use App\Models\ProductStock;
 use App\Models\ProductTransaction;
 use App\Models\WorkingStation;
 use Filament\Actions\Action;
@@ -107,8 +106,8 @@ class ManageProductionDay extends Page
                     }
 
                     $lines[] = 'Menutup hari ini akan mengunci seluruh input ambilan & setoran, serta membuat:';
-                    $lines[] = "1. Transaksi Produk Masuk (Pending): {$btg} {$day->outputProduct?->unit} {$day->outputProduct?->name}";
-                    $lines[] = "2. Menambah stok reject produk sebanyak {$str} {$day->outputProduct?->unit}.";
+                    $lines[] = "1. Transaksi Produk Bagus Masuk (Pending): {$btg} {$day->outputProduct?->unit} {$day->outputProduct?->name}";
+                    $lines[] = "2. Transaksi Produk Rusak/Reject Masuk (Pending): {$str} {$day->outputProduct?->unit} {$day->outputProduct?->name}";
 
                     if ($unlinkedKg > 0) {
                         $lines[] = "3. Transaksi Bahan Keluar (Pending) untuk ambilan yang belum tercatat: {$this->formatNumber($unlinkedKg)} kg {$day->tobaccoMaterial?->name}.";
@@ -185,6 +184,7 @@ class ManageProductionDay extends Page
                         if ($totals['btg'] > 0) {
                             ProductTransaction::create([
                                 'product_id' => $day->output_product_id,
+                                'stock_type' => 'good',
                                 'transaction_type' => 'in',
                                 'quantity' => $totals['btg'],
                                 'transaction_date' => $day->production_date->toDateString(),
@@ -195,14 +195,16 @@ class ManageProductionDay extends Page
                         }
 
                         if ($totals['str'] > 0) {
-                            $rejectedStock = ProductStock::firstOrCreate(
-                                [
-                                    'product_id' => $day->output_product_id,
-                                    'stock_type' => 'rejected',
-                                ],
-                                ['quantity' => 0]
-                            );
-                            $rejectedStock->increment('quantity', $totals['str']);
+                            ProductTransaction::create([
+                                'product_id' => $day->output_product_id,
+                                'stock_type' => 'rejected',
+                                'transaction_type' => 'in',
+                                'quantity' => $totals['str'],
+                                'transaction_date' => $day->production_date->toDateString(),
+                                'status' => 'pending',
+                                'notes' => "Hasil sortir / reject giling tanggal {$dateLabel} ({$totals['str']} {$day->outputProduct?->unit}).",
+                                'created_by' => auth()->id(),
+                            ]);
                         }
 
                         $day->update([

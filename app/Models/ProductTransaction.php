@@ -12,6 +12,7 @@ class ProductTransaction extends Model
 
     protected $fillable = [
         'product_id',
+        'stock_type',
         'transaction_type',
         'quantity',
         'transaction_date',
