@@ -41,8 +41,13 @@ class MaterialTransaction extends Model
         return $this->hasMany(ProductionLog::class, 'material_transaction_id');
     }
 
+    public function scrapItems(): HasMany
+    {
+        return $this->hasMany(ScrapItem::class, 'material_transaction_id');
+    }
+
     public function isLinkedToLog(): bool
     {
-        return $this->productionLogs()->exists();
+        return $this->productionLogs()->exists() || $this->scrapItems()->exists();
     }
 }

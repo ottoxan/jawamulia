@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Material extends Model
@@ -19,5 +20,10 @@ class Material extends Model
     public function stock(): HasOne
     {
         return $this->hasOne(MaterialStock::class);
+    }
+
+    public function scrapItems(): HasMany
+    {
+        return $this->hasMany(ScrapItem::class, 'material_id');
     }
 }
