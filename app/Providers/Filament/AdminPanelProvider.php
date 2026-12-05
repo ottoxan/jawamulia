@@ -26,10 +26,13 @@ class AdminPanelProvider extends PanelProvider
     {
         return $panel
             ->default()
+            ->spa(hasPrefetching: true)
             ->id('admin')
             ->path('admin')
             ->viteTheme('resources/css/filament/admin/theme.css')
             ->login()
+            ->databaseNotifications()
+            ->databaseNotificationsPolling('30s')
             ->font('Instrument Sans')
             ->colors([
                 'primary' => Color::hex('#7f1d1d'),

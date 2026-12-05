@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ProductionLogs\Tables;
 use App\Filament\Resources\ProductionLogs\ProductionLogResource;
 use App\Models\ProductionDay;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
@@ -116,10 +117,15 @@ class ProductionLogsTable
                     ->icon('heroicon-o-table-cells')
                     ->color('primary')
                     ->url(fn (ProductionDay $record): string => ProductionLogResource::getUrl('sheet', ['record' => $record])),
-                EditAction::make()
-                    ->visible(fn (ProductionDay $record): bool => ! $record->isClosed()),
-                DeleteAction::make()
-                    ->visible(fn (ProductionDay $record): bool => ! $record->isClosed()),
+                ActionGroup::make([
+                    EditAction::make()
+                        ->visible(fn (ProductionDay $record): bool => ! $record->isClosed()),
+                    DeleteAction::make()
+                        ->visible(fn (ProductionDay $record): bool => ! $record->isClosed()),
+                ])
+                    ->label('Aksi')
+                    ->color('primary')
+                    ->link(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([

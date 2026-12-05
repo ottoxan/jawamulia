@@ -141,15 +141,15 @@ class DatabaseSeeder extends Seeder
 
         // 4. Materials (material) & Material Stocks (material_stock)
         $materialsData = [
-            ['name' => 'Tembakau Kasturi', 'material_type' => 'baku', 'unit' => 'kg', 'description' => 'Tembakau bahan baku utama kualitas super', 'stock' => 500],
-            ['name' => 'Tembakau Madura', 'material_type' => 'baku', 'unit' => 'kg', 'description' => 'Tembakau campuran aroma khas Madura', 'stock' => 350],
-            ['name' => 'Cengkeh Rajang', 'material_type' => 'baku', 'unit' => 'kg', 'description' => 'Cengkeh kering rajang siap campuran linting', 'stock' => 200],
-            ['name' => 'Saus Tembakau Spesial', 'material_type' => 'baku', 'unit' => 'liter', 'description' => 'Cairan perisa khusus campuran tembakau', 'stock' => 80],
-            ['name' => 'Kertas Ambri', 'material_type' => 'penolong', 'unit' => 'rim', 'description' => 'Kertas pembungkus batang rokok', 'stock' => 120],
-            ['name' => 'Lem Rokok', 'material_type' => 'penolong', 'unit' => 'kg', 'description' => 'Lem perekat kertas rokok food-grade', 'stock' => 60],
-            ['name' => 'Etiket Jawa Mulia 12', 'material_type' => 'penolong', 'unit' => 'pack', 'description' => 'Kemasan bungkus rokok isi 12 batang', 'stock' => 300],
-            ['name' => 'Etiket Jawa Mulia 16', 'material_type' => 'penolong', 'unit' => 'pack', 'description' => 'Kemasan bungkus rokok isi 16 batang', 'stock' => 250],
-            ['name' => 'Pita Cukai SKT', 'material_type' => 'penolong', 'unit' => 'lembar', 'description' => 'Pita cukai resmi Sigaret Kretek Tangan', 'stock' => 1000],
+            ['code' => 'BB-001', 'name' => 'Tembakau Kasturi', 'material_type' => 'baku', 'unit' => 'kg', 'description' => 'Tembakau bahan baku utama kualitas super', 'stock' => 500],
+            ['code' => 'BB-002', 'name' => 'Tembakau Madura', 'material_type' => 'baku', 'unit' => 'kg', 'description' => 'Tembakau campuran aroma khas Madura', 'stock' => 350],
+            ['code' => 'BB-003', 'name' => 'Cengkeh Rajang', 'material_type' => 'baku', 'unit' => 'kg', 'description' => 'Cengkeh kering rajang siap campuran linting', 'stock' => 200],
+            ['code' => 'BB-004', 'name' => 'Saus Tembakau Spesial', 'material_type' => 'baku', 'unit' => 'liter', 'description' => 'Cairan perisa khusus campuran tembakau', 'stock' => 80],
+            ['code' => 'BP-001', 'name' => 'Kertas Ambri', 'material_type' => 'penolong', 'unit' => 'rim', 'description' => 'Kertas pembungkus batang rokok', 'stock' => 120],
+            ['code' => 'BP-002', 'name' => 'Lem Rokok', 'material_type' => 'penolong', 'unit' => 'kg', 'description' => 'Lem perekat kertas rokok food-grade', 'stock' => 60],
+            ['code' => 'BP-003', 'name' => 'Etiket Jawa Mulia 12', 'material_type' => 'penolong', 'unit' => 'pack', 'description' => 'Kemasan bungkus rokok isi 12 batang', 'stock' => 300],
+            ['code' => 'BP-004', 'name' => 'Etiket Jawa Mulia 16', 'material_type' => 'penolong', 'unit' => 'pack', 'description' => 'Kemasan bungkus rokok isi 16 batang', 'stock' => 250],
+            ['code' => 'BP-005', 'name' => 'Pita Cukai SKT', 'material_type' => 'penolong', 'unit' => 'lembar', 'description' => 'Pita cukai resmi Sigaret Kretek Tangan', 'stock' => 1000],
         ];
 
         $materials = [];

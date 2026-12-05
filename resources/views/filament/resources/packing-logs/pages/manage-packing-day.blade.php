@@ -4,6 +4,7 @@
         $day = $this->record;
         $stations = $this->getStationsData();
         $totals = $this->getDailyTotals();
+        $openWarnings = $this->getOpenWarnings();
         $outputUnit = $day->outputProduct?->unit ?? 'bks';
         $filteredStations = $this->selectedStationId
             ? $stations->where('id', $this->selectedStationId)
@@ -82,7 +83,9 @@
                 <div class="mt-1 text-2xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {{ number_format($totals['packed'], 0, ',', '.') }} {{ $outputUnit }}
                 </div>
-                <div class="mt-1 text-xs text-stone-500 dark:text-stone-400">{{ $day->outputProduct?->name }}</div>
+                <div class="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                    Pelekatan: {{ number_format($totals['pelekatan'], 0, ',', '.') }} • Non Pita: {{ number_format($totals['non_pita'], 0, ',', '.') }}
+                </div>
             </div>
 
             <div class="rounded-2xl border border-stone-200/80 bg-white p-5 shadow-sm dark:border-white/10 dark:bg-stone-900">
@@ -103,6 +106,37 @@
                 </div>
             </div>
         </div>
+
+        {{-- Deviation Alert Banner --}}
+        @if ($openWarnings->isNotEmpty())
+            <div class="rounded-2xl border border-red-300/80 bg-red-50/80 p-4 shadow-sm dark:border-red-500/30 dark:bg-red-950/30">
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-red-500/15 text-red-700 dark:bg-red-500/20 dark:text-red-400">
+                        <x-filament::icon icon="heroicon-o-exclamation-triangle" class="size-5" />
+                    </div>
+                    <div class="min-w-0 flex-1 space-y-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="text-sm font-semibold text-red-950 dark:text-red-200">
+                                Peringatan Deviasi Kemas ({{ $openWarnings->count() }})
+                            </h3>
+                            <span class="text-xs text-red-800/80 dark:text-red-300/80">
+                                Realisasi batang kurang dari batangan yang diambil ({{ $day->sticks_per_pack }} btg/{{ $outputUnit }}).
+                            </span>
+                        </div>
+                        <ul class="space-y-1.5 text-xs">
+                            @foreach ($openWarnings as $warning)
+                                <li class="flex flex-wrap items-center gap-2 text-stone-800 dark:text-stone-200">
+                                    <x-filament::badge size="sm" color="danger" icon="heroicon-m-arrow-trending-down">
+                                        Selisih Kurang
+                                    </x-filament::badge>
+                                    <span>{{ $warning->message }}</span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        @endif
 
         {{-- View Tabs + Station Filter --}}
         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -155,6 +189,8 @@
                                 <th class="px-4 py-3">Karyawan</th>
                                 <th class="px-3 py-3">Rincian Ambilan (BTG → Hasil / Sortir)</th>
                                 <th class="px-3 py-3 text-right">Batang Diambil</th>
+                                <th class="px-3 py-3 text-right">Pelekatan</th>
+                                <th class="px-3 py-3 text-right">Non Pita</th>
                                 <th class="px-3 py-3 text-right">Hasil Kemas</th>
                                 <th class="px-3 py-3 text-right">Sortir (BTG)</th>
                                 <th class="px-3 py-3 text-right">Target ({{ $outputUnit }})</th>
@@ -174,6 +210,8 @@
                                         </span>
                                     </td>
                                     <td class="px-3 py-2.5 text-right">{{ number_format($station['used'], 0, ',', '.') }} btg</td>
+                                    <td class="px-3 py-2.5 text-right text-sky-600 dark:text-sky-400">{{ number_format($station['pelekatan'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right text-stone-600 dark:text-stone-300">{{ number_format($station['non_pita'], 0, ',', '.') }}</td>
                                     <td class="px-3 py-2.5 text-right text-emerald-600 dark:text-emerald-400">{{ number_format($station['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
                                     <td class="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{{ number_format($station['rejected'], 0, ',', '.') }}</td>
                                     <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($station['target_packs'], 0, ',', '.') }}</td>
@@ -218,6 +256,8 @@
                                             @endif
                                         </td>
                                         <td class="px-3 py-2.5 text-right font-medium">{{ number_format($emp['used'], 0, ',', '.') }} btg</td>
+                                        <td class="px-3 py-2.5 text-right">{{ number_format($emp['pelekatan'], 0, ',', '.') }}</td>
+                                        <td class="px-3 py-2.5 text-right">{{ number_format($emp['non_pita'], 0, ',', '.') }}</td>
                                         <td class="px-3 py-2.5 text-right">{{ number_format($emp['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
                                         <td class="px-3 py-2.5 text-right">{{ number_format($emp['rejected'], 0, ',', '.') }}</td>
                                         <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($emp['target_packs'], 0, ',', '.') }}</td>
@@ -260,14 +300,14 @@
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="{{ $day->isClosed() ? 7 : 8 }}" class="px-7 py-3 text-xs italic text-stone-400">
+                                        <td colspan="{{ $day->isClosed() ? 9 : 10 }}" class="px-7 py-3 text-xs italic text-stone-400">
                                             Belum ada karyawan terdaftar di meja ini.
                                         </td>
                                     </tr>
                                 @endforelse
                             @empty
                                 <tr>
-                                    <td colspan="{{ $day->isClosed() ? 7 : 8 }}" class="px-4 py-8 text-center text-sm text-stone-500">
+                                    <td colspan="{{ $day->isClosed() ? 9 : 10 }}" class="px-4 py-8 text-center text-sm text-stone-500">
                                         Belum ada Meja Kemas (`station_type = kemas`). Silakan atur tipe meja di menu Meja Kerja.
                                     </td>
                                 </tr>
@@ -288,6 +328,8 @@
                                 <th class="px-4 py-3">Meja Kemas</th>
                                 <th class="px-3 py-3 text-right">Jml Ambilan</th>
                                 <th class="px-3 py-3 text-right">Batang Diambil</th>
+                                <th class="px-3 py-3 text-right">Pelekatan</th>
+                                <th class="px-3 py-3 text-right">Non Pita</th>
                                 <th class="px-3 py-3 text-right">Hasil Kemas</th>
                                 <th class="px-3 py-3 text-right">Sortir (BTG)</th>
                                 <th class="px-3 py-3 text-right">Target ({{ $outputUnit }})</th>
@@ -300,6 +342,8 @@
                                     <td class="px-4 py-2.5 font-semibold text-stone-900 dark:text-white">{{ $station['name'] }}</td>
                                     <td class="px-3 py-2.5 text-right">{{ $station['batches_count'] }}x</td>
                                     <td class="px-3 py-2.5 text-right font-medium">{{ number_format($station['used'], 0, ',', '.') }} btg</td>
+                                    <td class="px-3 py-2.5 text-right text-sky-600 dark:text-sky-400">{{ number_format($station['pelekatan'], 0, ',', '.') }}</td>
+                                    <td class="px-3 py-2.5 text-right text-stone-600 dark:text-stone-300">{{ number_format($station['non_pita'], 0, ',', '.') }}</td>
                                     <td class="px-3 py-2.5 text-right font-semibold text-emerald-600 dark:text-emerald-400">{{ number_format($station['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
                                     <td class="px-3 py-2.5 text-right text-amber-600 dark:text-amber-400">{{ number_format($station['rejected'], 0, ',', '.') }}</td>
                                     <td class="px-3 py-2.5 text-right text-stone-500 dark:text-stone-400">{{ number_format($station['target_packs'], 0, ',', '.') }}</td>
@@ -314,6 +358,8 @@
                                 <td class="px-4 py-3">TOTAL HARIAN SEMUA MEJA</td>
                                 <td class="px-3 py-3 text-right">{{ $totals['batches'] }}x</td>
                                 <td class="px-3 py-3 text-right">{{ number_format($totals['used'], 0, ',', '.') }} btg</td>
+                                <td class="px-3 py-3 text-right text-sky-600 dark:text-sky-400">{{ number_format($totals['pelekatan'], 0, ',', '.') }}</td>
+                                <td class="px-3 py-3 text-right">{{ number_format($totals['non_pita'], 0, ',', '.') }}</td>
                                 <td class="px-3 py-3 text-right text-emerald-600 dark:text-emerald-400">{{ number_format($totals['packed'], 0, ',', '.') }} {{ $outputUnit }}</td>
                                 <td class="px-3 py-3 text-right text-amber-600 dark:text-amber-400">{{ number_format($totals['rejected'], 0, ',', '.') }}</td>
                                 <td class="px-3 py-3 text-right">{{ number_format($totals['target_packs'], 0, ',', '.') }}</td>

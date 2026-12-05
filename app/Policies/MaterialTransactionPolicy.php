@@ -29,16 +29,12 @@ class MaterialTransactionPolicy
 
     public function update(AuthUser $authUser, MaterialTransaction $materialTransaction): bool
     {
-        return $materialTransaction->status !== 'approved'
-            && ! $materialTransaction->isLinkedToLog()
-            && $authUser->can('Update:MaterialTransaction');
+        return $authUser->can('Update:MaterialTransaction');
     }
 
     public function delete(AuthUser $authUser, MaterialTransaction $materialTransaction): bool
     {
-        return $materialTransaction->status !== 'approved'
-            && ! $materialTransaction->isLinkedToLog()
-            && $authUser->can('Delete:MaterialTransaction');
+        return $authUser->can('Delete:MaterialTransaction');
     }
 
     public function deleteAny(AuthUser $authUser): bool

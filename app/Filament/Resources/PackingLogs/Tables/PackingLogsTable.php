@@ -5,6 +5,7 @@ namespace App\Filament\Resources\PackingLogs\Tables;
 use App\Filament\Resources\PackingLogs\PackingLogResource;
 use App\Models\PackingDay;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
@@ -88,10 +89,16 @@ class PackingLogsTable
                     ->icon('heroicon-o-table-cells')
                     ->color('primary')
                     ->url(fn (PackingDay $record): string => PackingLogResource::getUrl('sheet', ['record' => $record])),
-                EditAction::make()
-                    ->visible(fn (PackingDay $record): bool => ! $record->isClosed()),
-                DeleteAction::make()
-                    ->visible(fn (PackingDay $record): bool => ! $record->isClosed()),
+
+                ActionGroup::make([
+                    EditAction::make()
+                        ->visible(fn (PackingDay $record): bool => ! $record->isClosed()),
+                    DeleteAction::make()
+                        ->visible(fn (PackingDay $record): bool => ! $record->isClosed()),
+                ])
+                    ->label('Aksi')
+                    ->color('primary')
+                    ->link(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([

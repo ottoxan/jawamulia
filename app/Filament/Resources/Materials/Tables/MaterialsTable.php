@@ -14,7 +14,14 @@ class MaterialsTable
     {
         return $table
             ->columns([
-                TextColumn::make('name')->label('Nama Bahan'),
+                TextColumn::make('code')
+                    ->label('Kode Bahan')
+                    ->searchable()
+                    ->sortable(),
+                TextColumn::make('name')
+                    ->label('Nama Bahan')
+                    ->searchable()
+                    ->sortable(),
                 TextColumn::make('material_type')
                     ->label('Jenis Bahan')
                     ->formatStateUsing(fn (string $state): string => match ($state) {

@@ -5,6 +5,7 @@ namespace App\Filament\Resources\ProductTransactions\Tables;
 use App\Models\ProductStock;
 use App\Models\ProductTransaction;
 use Filament\Actions\Action;
+use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -22,6 +23,7 @@ class ProductTransactionsTable
     public static function configure(Table $table): Table
     {
         return $table
+            ->defaultSort('created_at', 'desc')
             ->checkIfRecordIsSelectableUsing(fn (ProductTransaction $record): bool => $record->status !== 'approved' && ! $record->isLinkedToLog())
             ->columns([
                 TextColumn::make('id')->label('ID')->toggleable(isToggledHiddenByDefault: true),
@@ -135,142 +137,23 @@ class ProductTransactionsTable
                     ->modalSubmitAction(false)
                     ->modalCancelActionLabel('Tutup'),
                 ViewAction::make(),
-                Action::make('approve')
-                    ->label('Setujui')
-                    ->icon('heroicon-o-check-circle')
-                    ->color('success')
-                    ->visible(fn (ProductTransaction $record): bool => $record->status === 'pending' && (auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']) ?? false))
-                    ->disabled(function (ProductTransaction $record): bool {
-                        if ($record->transaction_type !== 'out') {
-                            return false;
-                        }
-
-                        $stockType = $record->stock_type ?? 'good';
-                        $currentStock = $stockType === 'rejected'
-                            ? ($record->product?->rejectedStock?->quantity ?? 0)
-                            : ($record->product?->goodStock?->quantity ?? 0);
-
-                        return $currentStock < $record->quantity;
-                    })
-                    ->tooltip(function (ProductTransaction $record): ?string {
-                        if ($record->transaction_type !== 'out') {
-                            return null;
-                        }
-
-                        $stockType = $record->stock_type ?? 'good';
-                        $currentStock = $stockType === 'rejected'
-                            ? ($record->product?->rejectedStock?->quantity ?? 0)
-                            : ($record->product?->goodStock?->quantity ?? 0);
-
-                        if ($currentStock < $record->quantity) {
-                            return "Stok tidak mencukupi (Tersedia: {$currentStock} {$record->product?->unit})";
-                        }
-
-                        return null;
-                    })
-                    ->requiresConfirmation()
-                    ->modalHeading('Setujui Transaksi Produk')
-                    ->modalDescription('Apakah Anda yakin ingin menyetujui transaksi ini? Stok produk akan diperbarui secara otomatis.')
-                    ->modalSubmitActionLabel('Ya, Setujui')
-                    ->action(function (ProductTransaction $record): void {
-                        abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']), 403);
-
-                        DB::transaction(function () use ($record): void {
-                            $lockedRecord = ProductTransaction::query()
-                                ->whereKey($record->id)
-                                ->lockForUpdate()
-                                ->first();
-
-                            if (! $lockedRecord || $lockedRecord->status !== 'pending') {
-                                Notification::make()
-                                    ->title('Transaksi sudah diproses sebelumnya')
-                                    ->warning()
-                                    ->send();
-
-                                return;
+                self::makeApproveAction(),
+                self::makeRejectAction(),
+                ActionGroup::make([
+                    EditAction::make()
+                        ->label(fn (ProductTransaction $record): string => $record->status === 'rejected' ? 'Revisi' : 'Ubah')
+                        ->visible(fn (ProductTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && ! $record->isLinkedToLog() && (auth()->user()?->hasAnyRole(['super_admin', 'prod_admin']) ?? false))
+                        ->mutateDataUsing(function (array $data, ProductTransaction $record): array {
+                            if ($record->status === 'rejected') {
+                                $data['status'] = 'pending';
                             }
 
-                            $stockType = $lockedRecord->stock_type ?? 'good';
-
-                            $stock = ProductStock::firstOrCreate(
-                                [
-                                    'product_id' => $lockedRecord->product_id,
-                                    'stock_type' => $stockType,
-                                ],
-                                ['quantity' => 0]
-                            );
-
-                            $stock = ProductStock::query()
-                                ->whereKey($stock->id)
-                                ->lockForUpdate()
-                                ->firstOrFail();
-
-                            if ($lockedRecord->transaction_type === 'out') {
-                                if ($stock->quantity < $lockedRecord->quantity) {
-                                    Notification::make()
-                                        ->title('Stok tidak mencukupi')
-                                        ->body("Stok saat ini ({$stock->quantity} {$lockedRecord->product?->unit}) kurang dari jumlah keluar ({$lockedRecord->quantity} {$lockedRecord->product?->unit}).")
-                                        ->danger()
-                                        ->send();
-
-                                    return;
-                                }
-
-                                $stock->decrement('quantity', $lockedRecord->quantity);
-                            } else {
-                                $stock->increment('quantity', $lockedRecord->quantity);
-                            }
-
-                            $lockedRecord->update([
-                                'status' => 'approved',
-                            ]);
-
-                            Notification::make()
-                                ->title('Transaksi berhasil disetujui')
-                                ->success()
-                                ->send();
-                        });
-                    }),
-                Action::make('reject')
-                    ->label('Tolak')
-                    ->icon('heroicon-o-x-circle')
-                    ->color('danger')
-                    ->visible(fn (ProductTransaction $record): bool => $record->status === 'pending' && (auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']) ?? false))
-                    ->modalHeading('Tolak Transaksi Produk')
-                    ->modalDescription('Silakan masukkan alasan penolakan transaksi ini.')
-                    ->modalSubmitActionLabel('Tolak Transaksi')
-                    ->fillForm(fn (ProductTransaction $record): array => [
-                        'notes' => $record->notes,
-                    ])
-                    ->schema([
-                        Textarea::make('notes')
-                            ->label('Catatan / Alasan Penolakan')
-                            ->required()
-                            ->rows(3),
-                    ])
-                    ->action(function (ProductTransaction $record, array $data): void {
-                        abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']), 403);
-
-                        $record->update([
-                            'status' => 'rejected',
-                            'notes' => $data['notes'],
-                        ]);
-
-                        Notification::make()
-                            ->title('Transaksi telah ditolak')
-                            ->danger()
-                            ->send();
-                    }),
-                EditAction::make()
-                    ->label(fn (ProductTransaction $record): string => $record->status === 'rejected' ? 'Revisi' : 'Ubah')
-                    ->visible(fn (ProductTransaction $record): bool => in_array($record->status, ['pending', 'rejected'], true) && ! $record->isLinkedToLog() && (auth()->user()?->hasAnyRole(['super_admin', 'prod_admin']) ?? false))
-                    ->mutateDataUsing(function (array $data, ProductTransaction $record): array {
-                        if ($record->status === 'rejected') {
-                            $data['status'] = 'pending';
-                        }
-
-                        return $data;
-                    }),
+                            return $data;
+                        }),
+                ])
+                    ->label('Aksi')
+                    ->color('primary')
+                    ->link(),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -278,5 +161,160 @@ class ProductTransactionsTable
                         ->authorizeIndividualRecords('delete'),
                 ]),
             ]);
+    }
+
+    public static function makeApproveAction(bool $closeParentModal = false): Action
+    {
+        return Action::make('approve')
+            ->label('Setujui')
+            ->icon('heroicon-o-check-circle')
+            ->color('success')
+            ->visible(fn (?ProductTransaction $record): bool => $record?->status === 'pending' && (auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']) ?? false))
+            ->disabled(function (?ProductTransaction $record): bool {
+                if (! $record || $record->transaction_type !== 'out') {
+                    return false;
+                }
+
+                $stockType = $record->stock_type ?? 'good';
+                $currentStock = $stockType === 'rejected'
+                    ? ($record->product?->rejectedStock?->quantity ?? 0)
+                    : ($record->product?->goodStock?->quantity ?? 0);
+
+                return $currentStock < $record->quantity;
+            })
+            ->tooltip(function (?ProductTransaction $record): ?string {
+                if (! $record || $record->transaction_type !== 'out') {
+                    return null;
+                }
+
+                $stockType = $record->stock_type ?? 'good';
+                $currentStock = $stockType === 'rejected'
+                    ? ($record->product?->rejectedStock?->quantity ?? 0)
+                    : ($record->product?->goodStock?->quantity ?? 0);
+
+                if ($currentStock < $record->quantity) {
+                    return "Stok tidak mencukupi (Tersedia: {$currentStock} {$record->product?->unit})";
+                }
+
+                return null;
+            })
+            ->requiresConfirmation()
+            ->modalHeading('Setujui Transaksi Produk')
+            ->modalDescription('Apakah Anda yakin ingin menyetujui transaksi ini? Stok produk akan diperbarui secara otomatis.')
+            ->modalSubmitActionLabel('Ya, Setujui')
+            ->action(function (?ProductTransaction $record, Action $action) use ($closeParentModal): void {
+                abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']), 403);
+
+                if (! $record) {
+                    return;
+                }
+
+                $approved = false;
+
+                DB::transaction(function () use ($record, &$approved): void {
+                    $lockedRecord = ProductTransaction::query()
+                        ->whereKey($record->id)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (! $lockedRecord || $lockedRecord->status !== 'pending') {
+                        Notification::make()
+                            ->title('Transaksi sudah diproses sebelumnya')
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+
+                    $stockType = $lockedRecord->stock_type ?? 'good';
+
+                    $stock = ProductStock::firstOrCreate(
+                        [
+                            'product_id' => $lockedRecord->product_id,
+                            'stock_type' => $stockType,
+                        ],
+                        ['quantity' => 0]
+                    );
+
+                    $stock = ProductStock::query()
+                        ->whereKey($stock->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    if ($lockedRecord->transaction_type === 'out') {
+                        if ($stock->quantity < $lockedRecord->quantity) {
+                            Notification::make()
+                                ->title('Stok tidak mencukupi')
+                                ->body("Stok saat ini ({$stock->quantity} {$lockedRecord->product?->unit}) kurang dari jumlah keluar ({$lockedRecord->quantity} {$lockedRecord->product?->unit}).")
+                                ->danger()
+                                ->send();
+
+                            return;
+                        }
+
+                        $stock->decrement('quantity', $lockedRecord->quantity);
+                    } else {
+                        $stock->increment('quantity', $lockedRecord->quantity);
+                    }
+
+                    $lockedRecord->update([
+                        'status' => 'approved',
+                    ]);
+
+                    $approved = true;
+
+                    Notification::make()
+                        ->title('Transaksi berhasil disetujui')
+                        ->success()
+                        ->send();
+                });
+
+                if ($closeParentModal && $approved) {
+                    $action->cancelParentActions();
+                }
+            });
+    }
+
+    public static function makeRejectAction(bool $closeParentModal = false): Action
+    {
+        return Action::make('reject')
+            ->label('Tolak')
+            ->icon('heroicon-o-x-circle')
+            ->color('danger')
+            ->disabled(false)
+            ->visible(fn (?ProductTransaction $record): bool => $record?->status === 'pending' && (auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']) ?? false))
+            ->modalHeading('Tolak Transaksi Produk')
+            ->modalDescription('Silakan masukkan alasan penolakan transaksi ini.')
+            ->modalSubmitActionLabel('Tolak Transaksi')
+            ->fillForm(fn (?ProductTransaction $record): array => [
+                'notes' => $record?->notes,
+            ])
+            ->schema([
+                Textarea::make('notes')
+                    ->label('Catatan / Alasan Penolakan')
+                    ->required()
+                    ->rows(3),
+            ])
+            ->action(function (?ProductTransaction $record, array $data, Action $action) use ($closeParentModal): void {
+                abort_unless(auth()->user()?->hasAnyRole(['super_admin', 'mkt_admin']), 403);
+
+                if (! $record) {
+                    return;
+                }
+
+                $record->update([
+                    'status' => 'rejected',
+                    'notes' => $data['notes'],
+                ]);
+
+                Notification::make()
+                    ->title('Transaksi telah ditolak')
+                    ->danger()
+                    ->send();
+
+                if ($closeParentModal) {
+                    $action->cancelParentActions();
+                }
+            });
     }
 }

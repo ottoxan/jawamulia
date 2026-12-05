@@ -4,6 +4,7 @@
         $day = $this->record;
         $stations = $this->getStationsData();
         $totals = $this->getDailyTotals();
+        $openWarnings = $this->getOpenWarnings();
         $outputUnit = $day->outputProduct?->unit ?? 'btg';
         $standardRangeLabel = $day->getStandardRangeLabel();
         $filteredStations = $this->selectedStationId
@@ -115,6 +116,41 @@
                 </div>
             </div>
         </div>
+
+        {{-- Deviation Alert Banner --}}
+        @if ($openWarnings->isNotEmpty())
+            <div class="rounded-2xl border border-amber-300/80 bg-amber-50/80 p-4 shadow-sm dark:border-amber-500/30 dark:bg-amber-950/30">
+                <div class="flex items-start gap-3">
+                    <div class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">
+                        <x-filament::icon icon="heroicon-o-exclamation-triangle" class="size-5" />
+                    </div>
+                    <div class="min-w-0 flex-1 space-y-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h3 class="text-sm font-semibold text-amber-950 dark:text-amber-200">
+                                Peringatan Deviasi Standar ({{ $openWarnings->count() }})
+                            </h3>
+                            <span class="text-xs text-amber-800/80 dark:text-amber-300/80">
+                                Realisasi produksi berada di luar batas standar {{ $standardRangeLabel }} {{ $outputUnit }}/kg.
+                            </span>
+                        </div>
+                        <ul class="space-y-1.5 text-xs">
+                            @foreach ($openWarnings as $warning)
+                                <li class="flex flex-wrap items-center gap-2 text-stone-800 dark:text-stone-200">
+                                    <x-filament::badge
+                                        size="sm"
+                                        :color="$warning->deviation_type === 'below_min' ? 'danger' : 'warning'"
+                                        :icon="$warning->deviation_type === 'below_min' ? 'heroicon-m-arrow-trending-down' : 'heroicon-m-arrow-trending-up'"
+                                    >
+                                        {{ $warning->deviation_type === 'below_min' ? 'Di Bawah Standar' : 'Di Atas Standar' }}
+                                    </x-filament::badge>
+                                    <span>{{ $warning->message }}</span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        @endif
 
         {{-- View Tabs + Station Filter --}}
         <div class="flex flex-wrap items-center justify-between gap-3">

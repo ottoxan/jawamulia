@@ -14,6 +14,10 @@ class MaterialStocksTable
                 TextColumn::make('Id')
                     ->toggleable(isToggledHiddenByDefault: true)
                     ->rowIndex(),
+                TextColumn::make('material.code')
+                    ->label('Kode Bahan')
+                    ->searchable()
+                    ->sortable(),
                 TextColumn::make('material.name')
                     ->label('Nama Bahan')
                     ->searchable()

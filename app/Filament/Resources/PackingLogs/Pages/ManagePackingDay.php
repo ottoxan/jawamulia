@@ -6,9 +6,11 @@ use App\Filament\Resources\PackingLogs\PackingLogResource;
 use App\Models\Employee;
 use App\Models\PackingDay;
 use App\Models\PackingLog;
+use App\Models\ProductionWarning;
 use App\Models\ProductStock;
 use App\Models\ProductTransaction;
 use App\Models\WorkingStation;
+use App\Services\ProductionDeviationService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
@@ -18,6 +20,7 @@ use Filament\Notifications\Notification;
 use Filament\Resources\Pages\Concerns\InteractsWithRecord;
 use Filament\Resources\Pages\Page;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Support\Enums\Width;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Support\Collection;
@@ -100,6 +103,12 @@ class ManagePackingDay extends Page
                         $warnings[] = "⚠️ Masih ada {$unreportedCount} ambilan disetujui yang belum diinput setorannya (hasil & sortir 0).";
                     }
 
+                    $openWarningsCount = $this->getOpenWarnings()->count();
+
+                    if ($openWarningsCount > 0) {
+                        $warnings[] = "⚠️ Terdapat {$openWarningsCount} peringatan selisih batangan yang masih terbuka pada hari ini.";
+                    }
+
                     $prefix = $warnings !== [] ? implode("\n", $warnings)."\n\n" : '';
 
                     return $prefix."Menutup hari ini akan mengunci seluruh input ambilan & setoran kemas, serta membuat:\n"
@@ -162,7 +171,7 @@ class ManagePackingDay extends Page
                                 'quantity' => $totals['packed'],
                                 'transaction_date' => $day->packing_date->toDateString(),
                                 'status' => 'pending',
-                                'notes' => "Hasil kemas tanggal {$dateLabel} (Hasil: {$totals['packed']} {$day->outputProduct?->unit}, Batangan dipakai: {$totals['used']} btg, Sortir: {$totals['rejected']} btg).",
+                                'notes' => "Hasil kemas tanggal {$dateLabel} (Hasil: {$totals['packed']} {$day->outputProduct?->unit} [Pelekatan: {$totals['pelekatan']}, Non Pita: {$totals['non_pita']}], Batangan dipakai: {$totals['used']} btg, Sortir: {$totals['rejected']} btg).",
                                 'created_by' => auth()->id(),
                             ]);
                         }
@@ -662,7 +671,10 @@ class ManagePackingDay extends Page
                         'id' => $log->id,
                         'batch_number' => $log->batch_number,
                         'transaction_status' => $log->inputProductTransaction?->status ?? 'pending',
+                        'locked_product_used' => (int) $log->product_used,
                         'product_used' => (int) $log->product_used,
+                        'pelekatan_qty' => (int) $log->pelekatan_qty,
+                        'non_pita_qty' => (int) $log->non_pita_qty,
                         'packed_qty' => (int) $log->packed_qty,
                         'rejected_qty' => (int) $log->rejected_qty,
                     ])
@@ -678,7 +690,7 @@ class ManagePackingDay extends Page
                     ->addable(false)
                     ->deletable(false)
                     ->reorderable(false)
-                    ->columns(3)
+                    ->columns(['default' => 1, 'sm' => 2])
                     ->itemLabel(function (array $state): string {
                         $statusText = match ($state['transaction_status'] ?? 'pending') {
                             'approved' => 'Disetujui',
@@ -686,49 +698,26 @@ class ManagePackingDay extends Page
                             default => 'Pending',
                         };
 
-                        return 'Ambilan #'.((int) ($state['batch_number'] ?? 1)).' — '.number_format((int) ($state['product_used'] ?? 0), 0, ',', '.')." btg ({$statusText})";
+                        $used = (int) ($state['locked_product_used'] ?? $state['product_used'] ?? 0);
+
+                        return 'Ambilan #'.((int) ($state['batch_number'] ?? 1)).' — '.number_format($used, 0, ',', '.')." btg ({$statusText})";
                     })
                     ->schema([
                         Hidden::make('id'),
                         Hidden::make('batch_number'),
                         Hidden::make('transaction_status'),
+                        Hidden::make('locked_product_used'),
                         TextInput::make('product_used')
                             ->label('Batangan Diambil')
                             ->disabled()
                             ->dehydrated(false)
                             ->suffix('btg'),
                         TextInput::make('packed_qty')
-                            ->label('Hasil Kemas')
+                            ->label('Total Kemas')
                             ->integer()
-                            ->minValue(0)
-                            ->maxValue(function (Get $get): int {
-                                $used = (int) ($get('product_used') ?? 0);
-                                $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
-
-                                return (int) floor($used / $sticksPerPack);
-                            })
-                            ->live(onBlur: true)
-                            ->default(0)
-                            ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
-                            ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
-                            ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
-                            ->suffix(fn (): string => $this->record->outputProduct?->unit ?? 'bks')
-                            ->rule(function (Get $get): \Closure {
-                                return function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
-                                    $used = (int) ($get('product_used') ?? 0);
-                                    $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
-                                    $packed = (int) $value;
-                                    $rejected = (int) ($get('rejected_qty') ?? 0);
-                                    $realSticks = ($packed * $sticksPerPack) + $rejected;
-
-                                    if ($realSticks > $used) {
-                                        $fail('Total realisasi ('.number_format($realSticks, 0, ',', '.').' btg) melebihi batangan diambil ('.number_format($used, 0, ',', '.').' btg).');
-                                    }
-                                };
-                            })
-                            ->validationMessages([
-                                'max' => 'Hasil kemas melebihi maksimal dari jumlah batangan yang diambil.',
-                            ])
+                            ->disabled()
+                            ->dehydrated(false)
+                            ->suffix('bks')
                             ->helperText(function (Get $get): ?string {
                                 if ($get('transaction_status') === 'rejected') {
                                     return 'Ambilan ditolak — tidak bisa input setoran.';
@@ -738,20 +727,59 @@ class ManagePackingDay extends Page
                                     return 'Menunggu persetujuan transaksi ambilan.';
                                 }
 
-                                $used = (int) ($get('product_used') ?? 0);
+                                $used = (int) ($get('locked_product_used') ?? $get('product_used') ?? 0);
                                 $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
                                 $maxPacks = (int) floor($used / $sticksPerPack);
                                 $unit = $this->record->outputProduct?->unit ?? 'bks';
 
                                 return 'Maksimal: '.number_format($maxPacks, 0, ',', '.')." {$unit}";
                             }),
+                        TextInput::make('pelekatan_qty')
+                            ->label('Pelekatan')
+                            ->integer()
+                            ->minValue(0)
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function (Get $get, Set $set): void {
+                                $set('packed_qty', (int) ($get('pelekatan_qty') ?? 0) + (int) ($get('non_pita_qty') ?? 0));
+                            })
+                            ->default(0)
+                            ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
+                            ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->suffix('bks')
+                            ->rule(function (Get $get): \Closure {
+                                return function (string $attribute, mixed $value, \Closure $fail) use ($get): void {
+                                    $used = (int) ($get('locked_product_used') ?? $get('product_used') ?? 0);
+                                    $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
+                                    $packed = (int) $value + (int) ($get('non_pita_qty') ?? 0);
+                                    $rejected = (int) ($get('rejected_qty') ?? 0);
+                                    $realSticks = ($packed * $sticksPerPack) + $rejected;
+
+                                    if ($realSticks > $used) {
+                                        $fail('Total realisasi ('.number_format($realSticks, 0, ',', '.').' btg) melebihi batangan diambil ('.number_format($used, 0, ',', '.').' btg).');
+                                    }
+                                };
+                            }),
+                        TextInput::make('non_pita_qty')
+                            ->label('TOD / Non Pita')
+                            ->integer()
+                            ->minValue(0)
+                            ->live(onBlur: true)
+                            ->afterStateUpdated(function (Get $get, Set $set): void {
+                                $set('packed_qty', (int) ($get('pelekatan_qty') ?? 0) + (int) ($get('non_pita_qty') ?? 0));
+                            })
+                            ->default(0)
+                            ->disabled(fn (Get $get): bool => $get('transaction_status') !== 'approved')
+                            ->dehydrated(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->required(fn (Get $get): bool => $get('transaction_status') === 'approved')
+                            ->suffix('bks'),
                         TextInput::make('rejected_qty')
                             ->label('Sortir / Reject')
                             ->integer()
                             ->minValue(0)
                             ->maxValue(function (Get $get): int {
-                                $used = (int) ($get('product_used') ?? 0);
-                                $packed = (int) ($get('packed_qty') ?? 0);
+                                $used = (int) ($get('locked_product_used') ?? $get('product_used') ?? 0);
+                                $packed = (int) ($get('pelekatan_qty') ?? 0) + (int) ($get('non_pita_qty') ?? 0);
                                 $sticksPerPack = max(1, (int) $this->record->sticks_per_pack);
 
                                 return max(0, $used - ($packed * $sticksPerPack));
@@ -763,7 +791,8 @@ class ManagePackingDay extends Page
                             ->validationMessages([
                                 'max' => 'Total hasil kemas + sortir melebihi jumlah batangan yang diambil.',
                             ])
-                            ->suffix('btg'),
+                            ->suffix('btg')
+                            ->columnSpan(['default' => 1, 'sm' => 2]),
                     ]),
             ])
             ->action(function (array $data, array $arguments): void {
@@ -784,8 +813,10 @@ class ManagePackingDay extends Page
                 $sticksPerPack = max(1, (int) $day->sticks_per_pack);
                 $updatedCount = 0;
                 $exceededBatch = null;
+                $triggeredWarnings = [];
+                $deviationService = app(ProductionDeviationService::class);
 
-                DB::transaction(function () use ($day, $employeeId, $batches, $sticksPerPack, &$updatedCount, &$exceededBatch): void {
+                DB::transaction(function () use ($day, $employeeId, $batches, $sticksPerPack, $deviationService, &$updatedCount, &$exceededBatch, &$triggeredWarnings): void {
                     foreach ($batches as $batch) {
                         $logId = (int) ($batch['id'] ?? 0);
 
@@ -794,6 +825,7 @@ class ManagePackingDay extends Page
                         }
 
                         $log = $day->logs()
+                            ->with('employee')
                             ->whereKey($logId)
                             ->where('employee_id', $employeeId)
                             ->whereHas('inputProductTransaction', fn ($query) => $query->where('status', 'approved'))
@@ -803,7 +835,9 @@ class ManagePackingDay extends Page
                             continue;
                         }
 
-                        $packedQty = (int) ($batch['packed_qty'] ?? 0);
+                        $pelekatanQty = (int) ($batch['pelekatan_qty'] ?? 0);
+                        $nonPitaQty = (int) ($batch['non_pita_qty'] ?? 0);
+                        $packedQty = $pelekatanQty + $nonPitaQty;
                         $rejectedQty = (int) ($batch['rejected_qty'] ?? 0);
                         $realSticks = ($packedQty * $sticksPerPack) + $rejectedQty;
 
@@ -818,11 +852,19 @@ class ManagePackingDay extends Page
                         }
 
                         $log->update([
+                            'pelekatan_qty' => $pelekatanQty,
+                            'non_pita_qty' => $nonPitaQty,
                             'packed_qty' => $packedQty,
                             'rejected_qty' => $rejectedQty,
                         ]);
 
                         $updatedCount++;
+
+                        $warning = $deviationService->syncPackingLogWarning($day, $log->refresh());
+
+                        if ($warning !== null) {
+                            $triggeredWarnings[] = $warning;
+                        }
                     }
                 });
 
@@ -846,11 +888,48 @@ class ManagePackingDay extends Page
                     return;
                 }
 
+                if ($triggeredWarnings !== []) {
+                    $summaryBody = collect($triggeredWarnings)
+                        ->map(fn (ProductionWarning $warning): string => '• '.$warning->message)
+                        ->implode("\n");
+
+                    Notification::make()
+                        ->title('Setoran tersimpan dengan peringatan selisih batangan')
+                        ->body($summaryBody)
+                        ->danger()
+                        ->send();
+
+                    $deviationService->notifyDeviations(
+                        'Deviasi Log Kemas — '.$day->packing_date->format('d M Y'),
+                        $triggeredWarnings,
+                        PackingLogResource::getUrl('sheet', ['record' => $day])
+                    );
+
+                    return;
+                }
+
                 Notification::make()
                     ->title('Setoran kemas berhasil disimpan')
                     ->success()
                     ->send();
             });
+    }
+
+    /**
+     * @return Collection<int, ProductionWarning>
+     */
+    public function getOpenWarnings(): Collection
+    {
+        /** @var PackingDay $day */
+        $day = $this->record;
+
+        return ProductionWarning::query()
+            ->with(['employee', 'packingLog'])
+            ->where('source_type', 'kemas')
+            ->where('packing_day_id', $day->id)
+            ->open()
+            ->orderByDesc('updated_at')
+            ->get();
     }
 
     /**
@@ -885,21 +964,27 @@ class ManagePackingDay extends Page
 
         return $stations->map(function (WorkingStation $station) use ($logsByEmployee, $sticksPerPack): array {
             $stationUsed = 0;
+            $stationPelekatan = 0;
+            $stationNonPita = 0;
             $stationPacked = 0;
             $stationRejected = 0;
             $stationBatches = 0;
 
-            $employees = $station->employees->map(function (Employee $employee) use ($logsByEmployee, $sticksPerPack, &$stationUsed, &$stationPacked, &$stationRejected, &$stationBatches): array {
+            $employees = $station->employees->map(function (Employee $employee) use ($logsByEmployee, $sticksPerPack, &$stationUsed, &$stationPelekatan, &$stationNonPita, &$stationPacked, &$stationRejected, &$stationBatches): array {
                 /** @var Collection<int, PackingLog> $empLogs */
                 $empLogs = $logsByEmployee->get($employee->id, collect());
 
                 $empUsed = (int) $empLogs->sum('product_used');
+                $empPelekatan = (int) $empLogs->sum('pelekatan_qty');
+                $empNonPita = (int) $empLogs->sum('non_pita_qty');
                 $empPacked = (int) $empLogs->sum('packed_qty');
                 $empRejected = (int) $empLogs->sum('rejected_qty');
                 $empRealSticks = ($empPacked * $sticksPerPack) + $empRejected;
                 $empDiff = $empRealSticks - $empUsed;
 
                 $stationUsed += $empUsed;
+                $stationPelekatan += $empPelekatan;
+                $stationNonPita += $empNonPita;
                 $stationPacked += $empPacked;
                 $stationRejected += $empRejected;
                 $stationBatches += $empLogs->count();
@@ -910,6 +995,8 @@ class ManagePackingDay extends Page
                     'batches' => $empLogs->values()->all(),
                     'has_approved_batches' => $empLogs->contains(fn (PackingLog $log): bool => $log->inputProductTransaction?->status === 'approved'),
                     'used' => $empUsed,
+                    'pelekatan' => $empPelekatan,
+                    'non_pita' => $empNonPita,
                     'packed' => $empPacked,
                     'rejected' => $empRejected,
                     'target_packs' => (int) floor($empUsed / $sticksPerPack),
@@ -927,6 +1014,8 @@ class ManagePackingDay extends Page
                 'employees' => $employees,
                 'batches_count' => $stationBatches,
                 'used' => $stationUsed,
+                'pelekatan' => $stationPelekatan,
+                'non_pita' => $stationNonPita,
                 'packed' => $stationPacked,
                 'rejected' => $stationRejected,
                 'target_packs' => (int) floor($stationUsed / $sticksPerPack),
@@ -937,7 +1026,7 @@ class ManagePackingDay extends Page
     }
 
     /**
-     * @return array{used: int, packed: int, rejected: int, target_packs: int, real_sticks: int, diff: int, batches: int, reject_ratio: float}
+     * @return array{used: int, pelekatan: int, non_pita: int, packed: int, rejected: int, target_packs: int, real_sticks: int, diff: int, batches: int, reject_ratio: float}
      */
     public function getDailyTotals(): array
     {
@@ -947,6 +1036,8 @@ class ManagePackingDay extends Page
         $stations = $this->getStationsData();
 
         $used = (int) $stations->sum('used');
+        $pelekatan = (int) $stations->sum('pelekatan');
+        $nonPita = (int) $stations->sum('non_pita');
         $packed = (int) $stations->sum('packed');
         $rejected = (int) $stations->sum('rejected');
         $batches = (int) $stations->sum('batches_count');
@@ -954,6 +1045,8 @@ class ManagePackingDay extends Page
 
         return [
             'used' => $used,
+            'pelekatan' => $pelekatan,
+            'non_pita' => $nonPita,
             'packed' => $packed,
             'rejected' => $rejected,
             'target_packs' => (int) floor($used / $sticksPerPack),

@@ -8,8 +8,10 @@ use App\Models\MaterialStock;
 use App\Models\MaterialTransaction;
 use App\Models\ProductionDay;
 use App\Models\ProductionLog;
+use App\Models\ProductionWarning;
 use App\Models\ProductTransaction;
 use App\Models\WorkingStation;
+use App\Services\ProductionDeviationService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
@@ -99,6 +101,12 @@ class ManageProductionDay extends Page
 
                     if ($unreportedCount > 0) {
                         $lines[] = "⚠️ Masih ada {$unreportedCount} ambilan disetujui yang belum diinput setorannya (BTG & STR 0).";
+                    }
+
+                    $openWarningsCount = $this->getOpenWarnings()->count();
+
+                    if ($openWarningsCount > 0) {
+                        $lines[] = "⚠️ Terdapat {$openWarningsCount} peringatan deviasi standar yang masih terbuka pada hari ini.";
                     }
 
                     if ($lines !== []) {
@@ -758,8 +766,10 @@ class ManageProductionDay extends Page
                 $employeeId = (int) ($arguments['employee_id'] ?? 0);
                 $batches = $data['batches'] ?? [];
                 $updatedCount = 0;
+                $triggeredWarnings = [];
+                $deviationService = app(ProductionDeviationService::class);
 
-                DB::transaction(function () use ($day, $employeeId, $batches, &$updatedCount): void {
+                DB::transaction(function () use ($day, $employeeId, $batches, $deviationService, &$updatedCount, &$triggeredWarnings): void {
                     foreach ($batches as $batch) {
                         $logId = (int) ($batch['id'] ?? 0);
 
@@ -767,14 +777,29 @@ class ManageProductionDay extends Page
                             continue;
                         }
 
-                        $updatedCount += $day->logs()
+                        $log = $day->logs()
+                            ->with('employee')
                             ->whereKey($logId)
                             ->where('employee_id', $employeeId)
                             ->whereHas('materialTransaction', fn ($query) => $query->where('status', 'approved'))
-                            ->update([
-                                'produced_qty' => (int) ($batch['produced_qty'] ?? 0),
-                                'rejected_qty' => (int) ($batch['rejected_qty'] ?? 0),
-                            ]);
+                            ->first();
+
+                        if (! $log) {
+                            continue;
+                        }
+
+                        $log->update([
+                            'produced_qty' => (int) ($batch['produced_qty'] ?? 0),
+                            'rejected_qty' => (int) ($batch['rejected_qty'] ?? 0),
+                        ]);
+
+                        $updatedCount++;
+
+                        $warning = $deviationService->syncProductionLogWarning($day, $log->refresh());
+
+                        if ($warning !== null) {
+                            $triggeredWarnings[] = $warning;
+                        }
                     }
                 });
 
@@ -788,11 +813,57 @@ class ManageProductionDay extends Page
                     return;
                 }
 
+                if ($triggeredWarnings !== []) {
+                    $hasCritical = collect($triggeredWarnings)->contains(
+                        fn (ProductionWarning $warning): bool => $warning->deviation_type === 'below_min'
+                    );
+                    $summaryBody = collect($triggeredWarnings)
+                        ->map(fn (ProductionWarning $warning): string => '• '.$warning->message)
+                        ->implode("\n");
+
+                    $toast = Notification::make()
+                        ->title('Setoran tersimpan dengan peringatan deviasi standar')
+                        ->body($summaryBody);
+
+                    if ($hasCritical) {
+                        $toast->danger();
+                    } else {
+                        $toast->warning();
+                    }
+
+                    $toast->send();
+
+                    $deviationService->notifyDeviations(
+                        'Deviasi Standar Log Giling — '.$day->production_date->format('d M Y'),
+                        $triggeredWarnings,
+                        ProductionLogResource::getUrl('sheet', ['record' => $day])
+                    );
+
+                    return;
+                }
+
                 Notification::make()
                     ->title('Setoran hasil berhasil disimpan')
                     ->success()
                     ->send();
             });
+    }
+
+    /**
+     * @return Collection<int, ProductionWarning>
+     */
+    public function getOpenWarnings(): Collection
+    {
+        /** @var ProductionDay $day */
+        $day = $this->record;
+
+        return ProductionWarning::query()
+            ->with(['employee', 'productionLog'])
+            ->where('source_type', 'giling')
+            ->where('production_day_id', $day->id)
+            ->open()
+            ->orderByDesc('updated_at')
+            ->get();
     }
 
     /**

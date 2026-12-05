@@ -19,6 +19,8 @@ class PackingLog extends Model
         'input_product_transaction_id',
         'product_used',
         'packed_qty',
+        'pelekatan_qty',
+        'non_pita_qty',
         'rejected_qty',
         'packing_date',
     ];
@@ -32,6 +34,8 @@ class PackingLog extends Model
             'batch_number' => 'integer',
             'product_used' => 'integer',
             'packed_qty' => 'integer',
+            'pelekatan_qty' => 'integer',
+            'non_pita_qty' => 'integer',
             'rejected_qty' => 'integer',
             'packing_date' => 'date',
         ];
