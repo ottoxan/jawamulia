@@ -48,4 +48,9 @@ class Product extends Model
     {
         return $this->hasOne(ProductionStandards::class, 'product_id');
     }
+
+    public function scrapRecords(): HasMany
+    {
+        return $this->hasMany(ScrapRecord::class, 'product_id');
+    }
 }
