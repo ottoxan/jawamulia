@@ -56,6 +56,24 @@ class ProductionDeviationService
             ->open()
             ->first();
 
+        if (! $existing) {
+            $latestResolved = ProductionWarning::query()
+                ->where('source_type', 'giling')
+                ->where('production_log_id', $log->id)
+                ->resolved()
+                ->latest('id')
+                ->first();
+
+            if (
+                $latestResolved
+                && $latestResolved->deviation_type === $deviationType
+                && (int) $latestResolved->actual_output === $realOutput
+                && round((float) $latestResolved->material_used, 2) === round($kgUsed, 2)
+            ) {
+                return null;
+            }
+        }
+
         $attributes = [
             'source_type' => 'giling',
             'production_day_id' => $day->id,
@@ -113,6 +131,24 @@ class ProductionDeviationService
             ->where('packing_log_id', $log->id)
             ->open()
             ->first();
+
+        if (! $existing) {
+            $latestResolved = ProductionWarning::query()
+                ->where('source_type', 'kemas')
+                ->where('packing_log_id', $log->id)
+                ->resolved()
+                ->latest('id')
+                ->first();
+
+            if (
+                $latestResolved
+                && $latestResolved->deviation_type === 'shortage'
+                && (int) $latestResolved->actual_output === $realSticks
+                && round((float) $latestResolved->material_used, 2) === round((float) $used, 2)
+            ) {
+                return null;
+            }
+        }
 
         $attributes = [
             'source_type' => 'kemas',

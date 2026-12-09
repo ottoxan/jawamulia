@@ -115,6 +115,7 @@ it('creates a pending material transaction on scrap dismantling and updates mate
     ]);
 
     $tobacco = Material::create([
+        'code' => 'MAT-TST-SCR-1',
         'name' => 'Tembakau Test Scrap',
         'material_type' => 'baku',
         'unit' => 'kg',
@@ -263,6 +264,7 @@ it('rejects dismantling when requested quantity exceeds available rejected stock
     ]);
 
     $tobacco = Material::create([
+        'code' => 'MAT-TST-SCR-2',
         'name' => 'Tembakau Test Validasi',
         'material_type' => 'baku',
         'unit' => 'kg',
