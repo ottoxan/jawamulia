@@ -32,7 +32,7 @@ class ProductionWarningsBoardWidget extends TableWidget
     public function table(Table $table): Table
     {
         return $table
-            ->heading('Production Warnings Board')
+            ->heading('Peringatan Produksi')
             ->description('Monitoring status dan pesan anomali produksi (Log Giling & Log Kemas) terhadap standar.')
             ->query(fn (): Builder => ProductionWarning::query()
                 ->with([

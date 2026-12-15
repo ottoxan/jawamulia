@@ -49,6 +49,11 @@ class Product extends Model
         return $this->hasOne(ProductionStandards::class, 'product_id');
     }
 
+    public function productionRate(): HasOne
+    {
+        return $this->hasOne(ProductionRate::class, 'product_id');
+    }
+
     public function scrapRecords(): HasMany
     {
         return $this->hasMany(ScrapRecord::class, 'product_id');
