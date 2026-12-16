@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Employee extends Model
 {
@@ -43,5 +44,10 @@ class Employee extends Model
     public function workingStation(): BelongsTo
     {
         return $this->belongsTo(WorkingStation::class, 'station_id');
+    }
+
+    public function payouts(): HasMany
+    {
+        return $this->hasMany(ProductionPayout::class, 'employee_id');
     }
 }

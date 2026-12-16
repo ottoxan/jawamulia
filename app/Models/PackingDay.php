@@ -54,6 +54,11 @@ class PackingDay extends Model
         return $this->hasMany(PackingLog::class, 'packing_day_id');
     }
 
+    public function payouts(): HasMany
+    {
+        return $this->hasMany(ProductionPayout::class, 'packing_day_id');
+    }
+
     public function workingStations(): BelongsToMany
     {
         return $this->belongsToMany(WorkingStation::class, 'packing_day_working_station')

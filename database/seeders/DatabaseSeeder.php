@@ -12,11 +12,15 @@ use App\Models\PackingLog;
 use App\Models\Product;
 use App\Models\ProductionDay;
 use App\Models\ProductionLog;
+use App\Models\ProductionPayout;
+use App\Models\ProductionRate;
 use App\Models\ProductionStandards;
 use App\Models\ProductStock;
 use App\Models\ProductTransaction;
 use App\Models\User;
 use App\Models\WorkingStation;
+use App\Services\ProductionPayoutService;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -307,6 +311,21 @@ class DatabaseSeeder extends Seeder
             );
         }
 
+        // 6c. Production Rates (production_rates)
+        $productionRatesData = [
+            ['product' => 'PRD-SF-001', 'amount_per_unit' => 45.00],
+            ['product' => 'PRD-SF-002', 'amount_per_unit' => 50.00],
+            ['product' => 'PRD-FN-001', 'amount_per_unit' => 500.00],
+            ['product' => 'PRD-FN-002', 'amount_per_unit' => 600.00],
+        ];
+
+        foreach ($productionRatesData as $rateData) {
+            ProductionRate::updateOrCreate(
+                ['product_id' => $products[$rateData['product']]->id],
+                ['amount_per_unit' => $rateData['amount_per_unit']]
+            );
+        }
+
         // 7. Product Transactions (product_transaction)
         $productTransactionsData = [
             [
@@ -399,18 +418,44 @@ class DatabaseSeeder extends Seeder
         }
 
         // 9. Production Days (production_days) & Giling Logs (production_log)
-        $dayYesterday = ProductionDay::updateOrCreate(
-            ['production_date' => now()->subDay()->toDateString()],
+        $payoutService = app(ProductionPayoutService::class);
+        $today = CarbonImmutable::today();
+        $weekRange = $payoutService->resolveWeekRange($today);
+        $weekStart = $weekRange['start'];
+        $weekEnd = $weekRange['end'];
+
+        $closedDateFirst = $weekStart->lt($today) ? $weekStart : $today->subDays(2);
+        $closedDateSecond = $today->subDay();
+        if ($closedDateSecond->isSameDay($closedDateFirst)) {
+            $closedDateSecond = $closedDateFirst->subDay();
+        }
+
+        $dayClosedFirst = ProductionDay::updateOrCreate(
+            ['production_date' => $closedDateFirst->toDateString()],
             [
                 'output_product_id' => $products['PRD-SF-001']->id,
                 'tobacco_material_id' => $materials['Tembakau Kasturi']->id,
-                'status' => 'open',
-                'notes' => 'Produksi harian reguler',
+                'status' => 'closed',
+                'closed_at' => $closedDateFirst->setTime(17, 0),
+                'closed_by' => $prodAdmin->id,
+                'notes' => 'Produksi harian reguler (ditutup)',
+            ]
+        );
+
+        $dayClosedSecond = ProductionDay::updateOrCreate(
+            ['production_date' => $closedDateSecond->toDateString()],
+            [
+                'output_product_id' => $products['PRD-SF-002']->id,
+                'tobacco_material_id' => $materials['Tembakau Kasturi']->id,
+                'status' => 'closed',
+                'closed_at' => $closedDateSecond->setTime(17, 0),
+                'closed_by' => $prodAdmin->id,
+                'notes' => 'Produksi harian varian spesial (ditutup)',
             ]
         );
 
         $dayToday = ProductionDay::updateOrCreate(
-            ['production_date' => now()->toDateString()],
+            ['production_date' => $today->toDateString()],
             [
                 'output_product_id' => $products['PRD-SF-002']->id,
                 'tobacco_material_id' => $materials['Tembakau Kasturi']->id,
@@ -423,12 +468,13 @@ class DatabaseSeeder extends Seeder
             $stations['Meja Giling 1']->id,
             $stations['Meja Giling 2']->id,
         ];
-        $dayYesterday->workingStations()->syncWithoutDetaching($gilingStationIds);
+        $dayClosedFirst->workingStations()->syncWithoutDetaching($gilingStationIds);
+        $dayClosedSecond->workingStations()->syncWithoutDetaching($gilingStationIds);
         $dayToday->workingStations()->syncWithoutDetaching($gilingStationIds);
 
         $productionLogsData = [
             [
-                'day' => $dayYesterday,
+                'day' => $dayClosedFirst,
                 'employee' => 'Siti Aminah',
                 'station' => 'Meja Giling 1',
                 'batch_number' => 1,
@@ -437,7 +483,7 @@ class DatabaseSeeder extends Seeder
                 'rejected_qty' => 15,
             ],
             [
-                'day' => $dayYesterday,
+                'day' => $dayClosedFirst,
                 'employee' => 'Siti Aminah',
                 'station' => 'Meja Giling 1',
                 'batch_number' => 2,
@@ -446,13 +492,31 @@ class DatabaseSeeder extends Seeder
                 'rejected_qty' => 10,
             ],
             [
-                'day' => $dayYesterday,
+                'day' => $dayClosedFirst,
                 'employee' => 'Dewi Lestari',
                 'station' => 'Meja Giling 2',
                 'batch_number' => 1,
                 'tobacco_used' => 1.5,
                 'produced_qty' => 875,
                 'rejected_qty' => 25,
+            ],
+            [
+                'day' => $dayClosedSecond,
+                'employee' => 'Siti Aminah',
+                'station' => 'Meja Giling 1',
+                'batch_number' => 1,
+                'tobacco_used' => 1.0,
+                'produced_qty' => 590,
+                'rejected_qty' => 10,
+            ],
+            [
+                'day' => $dayClosedSecond,
+                'employee' => 'Dewi Lestari',
+                'station' => 'Meja Giling 2',
+                'batch_number' => 1,
+                'tobacco_used' => 1.0,
+                'produced_qty' => 600,
+                'rejected_qty' => 8,
             ],
             [
                 'day' => $dayToday,
@@ -477,6 +541,20 @@ class DatabaseSeeder extends Seeder
         foreach ($productionLogsData as $logData) {
             /** @var ProductionDay $day */
             $day = $logData['day'];
+            $dateString = $day->production_date->toDateString();
+
+            $materialTx = MaterialTransaction::firstOrCreate(
+                [
+                    'material_id' => $day->tobacco_material_id,
+                    'transaction_type' => 'out',
+                    'quantity' => $logData['tobacco_used'],
+                    'notes' => "Seed ambilan giling {$logData['employee']} batch #{$logData['batch_number']} ({$dateString})",
+                ],
+                [
+                    'status' => 'approved',
+                    'created_by' => $prodAdmin->id,
+                ]
+            );
 
             ProductionLog::updateOrCreate(
                 [
@@ -487,17 +565,46 @@ class DatabaseSeeder extends Seeder
                 [
                     'station_id' => $stations[$logData['station']]->id,
                     'output_product_id' => $day->output_product_id,
+                    'material_transaction_id' => $materialTx->id,
                     'tobacco_used' => $logData['tobacco_used'],
                     'produced_qty' => $logData['produced_qty'],
                     'rejected_qty' => $logData['rejected_qty'],
-                    'production_date' => $day->production_date->toDateString(),
+                    'production_date' => $dateString,
                 ]
             );
         }
 
         // 10. Packing Days (packing_days) & Packing Logs (packing_logs)
+        $packingClosedFirst = PackingDay::updateOrCreate(
+            ['packing_date' => $closedDateFirst->toDateString()],
+            [
+                'input_product_id' => $products['PRD-SF-001']->id,
+                'output_product_id' => $products['PRD-FN-001']->id,
+                'sticks_per_pack' => 12,
+                'status' => 'closed',
+                'closed_at' => $closedDateFirst->setTime(17, 0),
+                'closed_by' => $prodAdmin->id,
+                'notes' => 'Pengemasan harian Jawa Mulia Kretek 12 (ditutup)',
+            ]
+        );
+        $packingClosedFirst->workingStations()->syncWithoutDetaching([$stations['Meja Kemas 1']->id]);
+
+        $packingClosedSecond = PackingDay::updateOrCreate(
+            ['packing_date' => $closedDateSecond->toDateString()],
+            [
+                'input_product_id' => $products['PRD-SF-001']->id,
+                'output_product_id' => $products['PRD-FN-001']->id,
+                'sticks_per_pack' => 12,
+                'status' => 'closed',
+                'closed_at' => $closedDateSecond->setTime(17, 0),
+                'closed_by' => $prodAdmin->id,
+                'notes' => 'Pengemasan harian Jawa Mulia Kretek 12 (ditutup)',
+            ]
+        );
+        $packingClosedSecond->workingStations()->syncWithoutDetaching([$stations['Meja Kemas 1']->id]);
+
         $packingToday = PackingDay::updateOrCreate(
-            ['packing_date' => now()->toDateString()],
+            ['packing_date' => $today->toDateString()],
             [
                 'input_product_id' => $products['PRD-SF-001']->id,
                 'output_product_id' => $products['PRD-FN-001']->id,
@@ -508,21 +615,96 @@ class DatabaseSeeder extends Seeder
         );
         $packingToday->workingStations()->syncWithoutDetaching([$stations['Meja Kemas 1']->id]);
 
-        PackingLog::updateOrCreate(
+        $packingLogsData = [
             [
-                'packing_day_id' => $packingToday->id,
-                'employee_id' => $employees['Rina Wati']->id,
+                'day' => $packingClosedFirst,
+                'employee' => 'Rina Wati',
+                'station' => 'Meja Kemas 1',
                 'batch_number' => 1,
-            ],
-            [
-                'station_id' => $stations['Meja Kemas 1']->id,
-                'input_product_id' => $packingToday->input_product_id,
-                'output_product_id' => $packingToday->output_product_id,
                 'product_used' => 2400,
+                'pelekatan_qty' => 160,
+                'non_pita_qty' => 38,
                 'packed_qty' => 198,
                 'rejected_qty' => 24,
-                'packing_date' => $packingToday->packing_date->toDateString(),
-            ]
-        );
+            ],
+            [
+                'day' => $packingClosedSecond,
+                'employee' => 'Rina Wati',
+                'station' => 'Meja Kemas 1',
+                'batch_number' => 1,
+                'product_used' => 1800,
+                'pelekatan_qty' => 120,
+                'non_pita_qty' => 28,
+                'packed_qty' => 148,
+                'rejected_qty' => 24,
+            ],
+            [
+                'day' => $packingToday,
+                'employee' => 'Rina Wati',
+                'station' => 'Meja Kemas 1',
+                'batch_number' => 1,
+                'product_used' => 2400,
+                'pelekatan_qty' => 150,
+                'non_pita_qty' => 48,
+                'packed_qty' => 198,
+                'rejected_qty' => 24,
+            ],
+        ];
+
+        foreach ($packingLogsData as $packingLogData) {
+            /** @var PackingDay $packingDay */
+            $packingDay = $packingLogData['day'];
+            $dateString = $packingDay->packing_date->toDateString();
+
+            $inputProductTx = ProductTransaction::firstOrCreate(
+                [
+                    'product_id' => $packingDay->input_product_id,
+                    'stock_type' => 'good',
+                    'transaction_type' => 'out',
+                    'quantity' => $packingLogData['product_used'],
+                    'notes' => "Seed ambilan kemas {$packingLogData['employee']} batch #{$packingLogData['batch_number']} ({$dateString})",
+                ],
+                [
+                    'transaction_date' => $dateString,
+                    'status' => 'approved',
+                    'created_by' => $prodAdmin->id,
+                ]
+            );
+
+            PackingLog::updateOrCreate(
+                [
+                    'packing_day_id' => $packingDay->id,
+                    'employee_id' => $employees[$packingLogData['employee']]->id,
+                    'batch_number' => $packingLogData['batch_number'],
+                ],
+                [
+                    'station_id' => $stations[$packingLogData['station']]->id,
+                    'input_product_id' => $packingDay->input_product_id,
+                    'output_product_id' => $packingDay->output_product_id,
+                    'input_product_transaction_id' => $inputProductTx->id,
+                    'product_used' => $packingLogData['product_used'],
+                    'pelekatan_qty' => $packingLogData['pelekatan_qty'],
+                    'non_pita_qty' => $packingLogData['non_pita_qty'],
+                    'packed_qty' => $packingLogData['packed_qty'],
+                    'rejected_qty' => $packingLogData['rejected_qty'],
+                    'packing_date' => $dateString,
+                ]
+            );
+        }
+
+        // 11. Production Payouts (production_payouts) from closed days
+        $syncStart = $closedDateFirst->lt($closedDateSecond) ? $closedDateFirst : $closedDateSecond;
+        $syncEnd = $weekEnd->gt($today) ? $weekEnd : $today;
+        $payoutService->syncForDateRange($syncStart, $syncEnd);
+
+        // Mark Dewi Lestari's first closed day payout as paid so both paid & unpaid states are visible
+        $dewiFirstPayout = ProductionPayout::query()
+            ->where('production_day_id', $dayClosedFirst->id)
+            ->where('employee_id', $employees['Dewi Lestari']->id)
+            ->first();
+
+        if ($dewiFirstPayout !== null && $dewiFirstPayout->isUnpaid()) {
+            $payoutService->markAsPaid([$dewiFirstPayout->id], $prodAdmin);
+        }
     }
 }

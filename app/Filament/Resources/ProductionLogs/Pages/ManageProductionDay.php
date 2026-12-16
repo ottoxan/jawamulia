@@ -12,6 +12,7 @@ use App\Models\ProductionWarning;
 use App\Models\ProductTransaction;
 use App\Models\WorkingStation;
 use App\Services\ProductionDeviationService;
+use App\Services\ProductionPayoutService;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Repeater;
@@ -169,7 +170,9 @@ class ManageProductionDay extends Page
                         return;
                     }
 
-                    DB::transaction(function () use ($day, $totals): void {
+                    $payoutResult = null;
+
+                    DB::transaction(function () use ($day, $totals, &$payoutResult): void {
                         $dateLabel = $day->production_date->format('d M Y');
                         $unlinkedLogs = $day->logs()->whereNull('material_transaction_id')->get();
                         $unlinkedKg = (float) $unlinkedLogs->sum('tobacco_used');
@@ -220,15 +223,35 @@ class ManageProductionDay extends Page
                             'closed_at' => now(),
                             'closed_by' => auth()->id(),
                         ]);
+
+                        $payoutResult = app(ProductionPayoutService::class)->generateForProductionDay($day);
                     });
 
                     $day->refresh();
 
+                    $payoutCount = ($payoutResult['created'] ?? 0) + ($payoutResult['updated'] ?? 0);
+                    $body = 'Transaksi produk masuk (pending) telah dibuat dan lembar harian telah dikunci.';
+
+                    if ($payoutCount > 0) {
+                        $body .= " Upah harian untuk {$payoutCount} karyawan otomatis dihitung.";
+                    }
+
                     Notification::make()
                         ->title('Hari produksi berhasil ditutup')
-                        ->body('Transaksi produk masuk (pending) telah dibuat dan lembar harian telah dikunci.')
+                        ->body($body)
                         ->success()
                         ->send();
+
+                    if (($payoutResult['missing_rate'] ?? false) === true) {
+                        $productName = $payoutResult['product_name'] ?? $day->outputProduct?->name ?? 'produk ini';
+
+                        Notification::make()
+                            ->title('Tarif produksi belum diatur')
+                            ->body("Upah untuk {$productName} belum dihitung karena tarif belum terdaftar. Silakan atur di menu Tarif Produksi lalu klik Sinkronkan Upah pada Kalkulator Upah.")
+                            ->warning()
+                            ->persistent()
+                            ->send();
+                    }
                 }),
         ];
     }

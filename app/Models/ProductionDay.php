@@ -54,6 +54,11 @@ class ProductionDay extends Model
         return $this->hasMany(ProductionLog::class, 'production_day_id');
     }
 
+    public function payouts(): HasMany
+    {
+        return $this->hasMany(ProductionPayout::class, 'production_day_id');
+    }
+
     public function workingStations(): BelongsToMany
     {
         return $this->belongsToMany(WorkingStation::class, 'production_day_working_station')
