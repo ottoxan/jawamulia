@@ -26,7 +26,7 @@ class ProductionRateResource extends Resource
 
     protected static ?string $pluralLabel = 'Tarif Produksi';
 
-    protected static string|UnitEnum|null $navigationGroup = 'Master data';
+    protected static string|UnitEnum|null $navigationGroup = 'Keuangan';
 
     protected static string|BackedEnum|null $navigationIcon = Heroicon::OutlinedBanknotes;
 
