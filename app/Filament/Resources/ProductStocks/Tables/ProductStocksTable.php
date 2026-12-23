@@ -6,7 +6,6 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Tables\Columns\TextColumn;
-use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 
 class ProductStocksTable
@@ -14,15 +13,7 @@ class ProductStocksTable
     public static function configure(Table $table): Table
     {
         return $table
-            ->defaultGroup(
-                Group::make('product.product_type')
-                    ->titlePrefixedWithLabel(false)
-                    ->getTitleFromRecordUsing(fn ($record): string => match ($record->product?->product_type) {
-                        'semi-finished' => 'Setengah Jadi',
-                        'finished' => 'Barang Jadi',
-                        default => (string) ($record->product?->product_type ?? '-'),
-                    })
-            )
+            ->defaultSort('updated_at', 'desc')
             ->columns([
                 TextColumn::make('Id')
                     ->toggleable(isToggledHiddenByDefault: true)

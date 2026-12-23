@@ -11,6 +11,10 @@ class ProductionWarningStatsWidget extends StatsOverviewWidget
 {
     protected static ?int $sort = 1;
 
+    protected ?string $heading = 'Monitoring Anomali Produksi';
+
+    protected ?string $description = 'Ringkasan deviasi output giling & kemas terhadap standar produksi (keseluruhan).';
+
     public static function canView(): bool
     {
         return auth()->user()?->hasAnyRole(['super_admin', 'prod_admin']) ?? false;
